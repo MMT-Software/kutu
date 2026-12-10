@@ -1,0 +1,108 @@
+# Kutu: notes for Claude
+
+Read this first in every session. It holds what the code can't tell you: who works on Kutu, the rules,
+the decisions already made (and why), and what's next.
+
+## The project
+
+Kutu is a free, open source (MIT) media toolbox for Windows 10 and 11: download video or audio from
+1000+ sites (yt-dlp), download only part of a video, shrink a file to fit a size (Discord 20 MB, Gmail
+25 MB), convert images, video and audio, and make GIFs. No ads, no accounts, no tracking.
+It's aimed at content creators: grab a clip, get it editor-ready, make it fit where it's going.
+
+- Repo: github.com/MMT-Software/kutu (moved from MMT-ElectriX/kutu on Dec 6, 2026; GitHub redirects the old name)
+- Website: mmt-software.github.io/kutu (English) and /kutu/tr/ (Turkish), served from `docs/`
+- Latest release: 1.0.1. Everything on `main` since then goes out with the next version.
+
+## Who does what
+
+- **MMT-ElectriX** (Mustafa Mert Tokel) owns Kutu. He's a Turkish content creator, not a programmer.
+  He decides what Kutu should and shouldn't be, tests every version on his PC and in Windows Sandbox,
+  and commits with GitHub Desktop. Explain things in plain words, not jargon.
+- **Claude** writes the code, the tests and most of the texts.
+- He values the shortest path for the user, clear labels, honesty, and no popups. Ask before big or
+  hard-to-undo changes; small fixes can just be done and explained.
+
+## Rules
+
+**Git**
+- Commits use `MMT-ElectriX <227652072+MMT-ElectriX@users.noreply.github.com>`. Never his personal email.
+- He usually commits and pushes himself. Don't commit or push unless he asks.
+- Never create a repository named `MMT-ElectriX/kutu`: it would break GitHub's redirect from the old name.
+
+**What Kutu never gets**
+- Sign-in, browser cookies or accounts of any kind. Deliberate: creators could get their accounts
+  flagged without understanding why. So private, members-only and age-restricted videos don't work.
+- Ads, analytics, telemetry, or servers of our own.
+- Popups. Updates show as a quiet notice under the logo; messages use toasts.
+- SponsorBlock (decided against; it's for watching, not clipping).
+
+**Code**
+- Videos default to H.264 + AAC ("Edit-friendly") so every editor opens them. 1440p/4K that YouTube only
+  sends as VP9/AV1 is converted at the same resolution, never quietly dropped to 1080p.
+- Helpers (yt-dlp, FFmpeg, Deno) are downloaded on first start from official sources and checked
+  against published checksums. Never skip or weaken that check.
+- Network calls go through `tools.urlopen` (retries, truststore certificates with certifi fallback).
+- Child processes: `winenv.install()` cleans the DLL search path, PATH and QT_PLUGIN_PATH for every
+  `Popen` and every `openUrl`. Without it, PyInstaller's settings leak into child processes and Edge
+  locks Kutu's DLLs. Keep new process launches going through it.
+- `installer/kutu.iss`: never change `AppId` (Windows and WinGet use it to recognise Kutu). The file is
+  UTF-8 with BOM and CRLF. `.bat` files are CRLF too (see `.gitattributes`).
+- Settings → About keeps its **GitHub page** button. He wants quick access to the source code there;
+  the website gets linked from the installer and the README, not from that row.
+- Versions are pinned (`requirements-build.txt`) and GitHub Actions are pinned to commit SHAs.
+  Dependabot suggests updates.
+
+**Every user-visible text**
+- Lives in `assets/lang/*.json` and exists in all six languages: en, tr, es, pt, fr, ru.
+  He reviews Turkish himself; Turkish uses the informal "sen".
+- Must fit the narrowest window in every language (`tests/test_text_fit.py` checks this).
+
+**Writing style** (UI, README, website, release notes, posts)
+- Plain and human. Say what something does, don't sell it.
+- Avoid em and en dashes, the "no X, no Y, no Z" pattern, and phrases that sound AI-written.
+- Be honest about Kutu being made with Claude. Never hide it.
+
+**Before saying something is done:** run the tests and add tests for new behaviour.
+
+## Map
+
+- `kutu_app/`: `ui.py` (main window, pages), `engine.py` (download/convert jobs), `tools.py` (helpers:
+  download, verify, update), `updater.py` (Kutu's own updates), `history.py`, `i18n.py`, `style.py`
+  (stylesheet; Inter with the cv08 serifed capital I), `widgets.py`, `winenv.py`
+- `assets/`: icons, Inter font, `lang/*.json`
+- `tests/`: pytest. `run_tests.bat` or `python -m pytest`. About 200 tests; they also run on Linux in CI.
+- `scripts/build.py`: the one build recipe (PyInstaller onedir + Inno Setup). `build_exe.bat` calls it.
+- `installer/`: Inno Setup script and the Responsible use pages
+- `docs/`: the website (`index.html`, `tr/index.html`, `site/`) plus README images.
+  Keep English and Turkish in step (`tests/test_site.py`). Keep `googlefa5ccd374f1b8dda.html`:
+  it's the Google Search Console verification.
+- `brand/`: logos and images for press and social
+- `.github/workflows/build.yml`: tests and builds on every push; a `v*` tag makes a draft release.
+- `winget/`: local WinGet manifests (ignored by git)
+
+## Releasing
+
+Follow `RELEASING.md`: bump `__version__` in `kutu_app/__init__.py`, push, wait for green, tag `vX.Y.Z`,
+GitHub makes a draft release, write the notes, publish. Installed copies offer the update by themselves.
+
+## Status (Dec 10, 2026)
+
+- WinGet: submitted as `MMT-ElectriX.Kutu` (microsoft/winget-pkgs #498130), waiting for a moderator.
+- AlternativeTo: submitted, waiting.
+- Code signing: not signed yet. Plan: apply to SignPath Foundation (free, needs 2FA on GitHub);
+  fallback is Certum's Open Source certificate.
+- Google: site crawled but not indexed yet. Bing: discovered, not crawled yet.
+
+## Next up
+
+1. Website: lead with the creator angle (keep "free video downloader and converter" in the page
+   title for search) and make the English page say more than a copy of the README.
+2. FAQ (site in both languages and README): age-restricted videos don't work, for the same reason as
+   private ones.
+3. First-run setup page: the red "Missing" label (`setup_missing`) reads like an error before anything
+   went wrong. Use a calm, neutral "Not installed" style.
+4. 1.1.0: subtitles (SRT next to the video, language choice, auto-generated captions clearly labelled,
+   maybe burned in); save a video's thumbnail and a channel's avatar/banner; save a single frame as PNG.
+5. When WinGet merges: add `winget install MMT-ElectriX.Kutu` to the README and the site, and a release
+   workflow step that submits new versions to WinGet automatically.
