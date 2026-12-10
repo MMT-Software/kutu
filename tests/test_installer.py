@@ -19,7 +19,8 @@ def test_six_languages_each_with_responsible_use():
         assert text.count("•") == 3 and "github.com/MMT-Software/kutu/blob/main/LICENSE" in text, lic
 
 
-@pytest.mark.parametrize("key", ["KutuOpen", "SameVersion", "NewerVersion", "WizardLicense", "LicenseLabel", "LicenseLabel3"])
+@pytest.mark.parametrize("key", ["KutuOpen", "SameVersion", "NewerVersion", "WizardLicense", "LicenseLabel", "LicenseLabel3",
+                                 "ConfirmUninstall"])
 def test_every_language_has_every_message(key):
     missing = [lang for lang, _ in LANGS if not re.search(rf"^{lang}\.{key}=.+$", ISS, re.M)]
     assert not missing, f"{key} missing for {missing}"
@@ -30,6 +31,13 @@ def test_version_placeholders():
         same = re.search(rf"^{lang}\.SameVersion=(.+)$", ISS, re.M).group(1)
         newer = re.search(rf"^{lang}\.NewerVersion=(.+)$", ISS, re.M).group(1)
         assert "%1" in same and "%1" in newer and "%2" in newer, lang
+
+
+def test_uninstall_question_names_kutu_and_keeps_files_line():
+    """%1 is the app name; the second paragraph is the "your files stay" line."""
+    for lang, _ in LANGS:
+        msg = re.search(rf"^{lang}\.ConfirmUninstall=(.+)$", ISS, re.M).group(1)
+        assert "%1" in msg and msg.count("%n%n") == 1, lang
 
 
 def test_script_is_utf8_with_bom():

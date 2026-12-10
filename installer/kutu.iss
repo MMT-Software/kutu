@@ -74,6 +74,13 @@ french.LicenseLabel3=Vous devez l'accepter pour installer Kutu.
 russian.WizardLicense=Ответственное использование
 russian.LicenseLabel=Прочитайте это перед установкой Kutu.
 russian.LicenseLabel3=Чтобы установить Kutu, нужно это принять.
+; the uninstall question says plainly that people's own files stay
+english.ConfirmUninstall=Remove %1 with its helpers, history and settings?%n%nThe files you downloaded or converted stay where they are.
+turkish.ConfirmUninstall=%1, yardımcı araçları, geçmişi ve ayarlarıyla birlikte kaldırılsın mı?%n%nİndirdiğin ya da dönüştürdüğün dosyalar olduğu yerde kalır.
+spanish.ConfirmUninstall=¿Quitar %1 junto con sus herramientas, su historial y sus ajustes?%n%nLos archivos que descargaste o convertiste se quedan donde están.
+portuguese.ConfirmUninstall=Remover o %1 com as ferramentas, o histórico e as configurações dele?%n%nOs arquivos que você baixou ou converteu continuam onde estão.
+french.ConfirmUninstall=Supprimer %1 avec ses outils, son historique et ses paramètres ?%n%nLes fichiers que vous avez téléchargés ou convertis restent là où ils sont.
+russian.ConfirmUninstall=Удалить %1 вместе со вспомогательными программами, историей и настройками?%n%nСкачанные и сконвертированные файлы останутся на месте.
 
 [CustomMessages]
 english.KutuOpen=Kutu is open. Quit it first (tray icon, right-click, Quit Kutu), then click OK.

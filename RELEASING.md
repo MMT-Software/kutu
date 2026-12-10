@@ -2,7 +2,7 @@
 
 GitHub builds every release, so what people download always matches the code here and has passed every test.
 
-1. Change the version in `kutu_app/__init__.py`, for example `__version__ = "1.1.0"`. Commit and push.
+1. Change the version in `kutu_app/__init__.py`, for example `__version__ = "1.1.0"`, and the version on the download button in `docs/index.html` and `docs/tr/index.html` (the tests fail until all three match). Commit and push.
 2. Wait for the **Build** check on that commit to turn green (the Actions tab, about 15 minutes).
 3. Make a tag with the same version and a `v` in front, and push it. In GitHub Desktop: History, right-click the commit, **Create Tag…**, type `v1.1.0`, then **Push origin**.
 4. GitHub tests and builds again, then makes a **draft** release with `Kutu-Setup.exe` and `SHA256SUMS`.

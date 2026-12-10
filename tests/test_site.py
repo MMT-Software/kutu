@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from kutu_app import __version__
+
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 PAGES = {"en": DOCS / "index.html", "tr": DOCS / "tr" / "index.html"}
 DOWNLOAD = "https://github.com/MMT-Software/kutu/releases/latest/download/Kutu-Setup.exe"
@@ -62,6 +64,13 @@ def test_local_files_exist(pages, lang):
         if url.endswith("/"):
             target = target / "index.html"
         assert target.is_file(), f"{lang}: {url} is missing"
+
+
+@pytest.mark.parametrize("lang, label", [("en", "version"), ("tr", "sürüm")])
+def test_download_button_shows_current_version(lang, label):
+    # the button names the version, so a release that bumps __version__ must update the site too
+    html = PAGES[lang].read_text(encoding="utf-8")
+    assert f"{label} {__version__}</span>" in html, f"{lang}: download button doesn't say {label} {__version__}"
 
 
 def test_jekyll_is_off():
