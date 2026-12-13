@@ -2,7 +2,9 @@
 
 <h1 align="center">Kutu</h1>
 
-<p align="center">A free app for Windows that downloads videos and audio from YouTube, Instagram, TikTok and over a thousand other sites. It can also download only parts of a video, shrink the file size to fit Discord or email, convert files and make GIFs.</p>
+<p align="center"><b>A free toolbox for people who make videos.</b></p>
+
+<p align="center">Kutu downloads the videos you need from YouTube, TikTok, Instagram and over a thousand other sites, in a format that Premiere, CapCut and DaVinci Resolve can open right away. It can also download only the part of a video you need, shrink the file size to fit Discord or email, change the speed from 0.5× to 2×, convert files and make GIFs.</p>
 
 <p align="center"><a href="https://github.com/MMT-Software/kutu/releases/latest/download/Kutu-Setup.exe"><img src="docs/download-button.png" width="380" alt="Download Kutu for Windows"></a></p>
 
@@ -11,6 +13,14 @@
 ![Kutu's home screen: Download video, Download audio, Convert a file, and a list of recent jobs](docs/home.png)
 
 Kutu means "box" in Turkish. It's one small app for the media chores that usually send you to five different websites, each with its own ads, limits and fake download buttons. Everything in Kutu is free, 4K included, and you won't find a single ad in it. The code is open, so anyone can check exactly what it does.
+
+## Tailored for editors
+
+Most downloaders come with hundreds of settings that don't matter to someone grabbing a clip for an edit. Kutu is built for the moment you're working on a video and need a clip from somewhere, fast and simple. It was made by a social media creator, and every default is the one an editor would need.
+
+- **Ready for your timeline.** Videos come out as H.264 with AAC audio, so they open in any editor without converting them first. 1440p and 4K stay at their resolution.
+- **The settings that matter.** Quality, format, the part you want and the size it should fit. They're all on one page, and the rest is already set up for you.
+- **Your accounts stay out of it.** Kutu never asks you to sign in and never reads your browser's cookies. Downloading through your account can get the channel you post with flagged. The catch is that private, members-only and age-restricted videos can't be downloaded with Kutu.
 
 ## What it does
 
@@ -25,11 +35,11 @@ Paste a link and Kutu shows the title, the thumbnail, the length and the size of
 
 ### Download only the part you need
 
-Type a start and an end, like `1:10` to `3:10`. When the site allows it, Kutu only downloads that part instead of the whole video, and the cut lands on the times you typed.
+Type a start and an end, like `1:10` to `3:10`. When the site allows it, Kutu only downloads that part instead of the whole video, and the cut lands on the exact timestamps you picked.
 
 ### Shrink to fit a size
 
-Pick 10, 20 (Discord), 25 (Gmail) or 50 MB, or type your own. Kutu works out the best quality that fits and only lowers the resolution when it has to. It tells you the plan before you start, and if something is already small enough, it leaves it alone.
+Pick 10, 20 (Discord), 25 (Gmail) or 50 MB, or type your own. Kutu gives the busy, fast-moving parts of the video more of the bitrate, so it stays sharp where it counts, and it only lowers the resolution when it has to. It tells you the plan before you start, and if something is already small enough, it leaves it alone.
 
 ![The Download page: a video preview, quality, format, speed and size options, and a cut from 1:10 to 3:10](docs/download.png)
 
@@ -108,8 +118,8 @@ Keep **Edit-friendly (H.264)** turned on (it's on by default). It makes sure the
 **YouTube says "Sign in to confirm you're not a bot". What now?**
 YouTube limits how many requests one internet connection can make in a short time, and after many downloads or previews it asks for a sign-in instead. It's about your connection, not Kutu, and it usually clears up within a few hours. Retrying over and over keeps it going for longer, so take a break and then try a single link.
 
-**Can I download private or members-only videos?**
-No. Kutu never asks you to sign in to any site, so it only sees what anyone without an account can see.
+**Can I download private, members-only or age-restricted videos?**
+No. Kutu never asks you to sign in to any site, so it only sees what anyone without an account can see. Age-restricted videos need a signed-in account too, so they don't work for the same reason. This is on purpose: downloading through your own account can get it flagged, and you might never find out why.
 
 **Where do my files go?**
 To `Downloads\Kutu`, sorted into Videos, Audio and Images folders. You can change that in Settings.
@@ -118,7 +128,7 @@ To `Downloads\Kutu`, sorted into Videos, Audio and Images folders. You can chang
 Kutu is made for Windows. It can run from source on macOS and Linux if yt-dlp and FFmpeg are installed, but that isn't tested.
 
 **How do I uninstall it?**
-Windows Settings → Apps → Installed apps → Kutu → Uninstall. That removes Kutu, its helpers, its history and its settings. The files you downloaded stay.
+Windows Settings → Apps → Installed apps → Kutu → Uninstall. That removes Kutu, its helpers, its history and its settings. The files you downloaded or converted stay where they are.
 
 ## Privacy
 
@@ -140,11 +150,15 @@ Releases are built from the source code in this repository. See [Privacy](#priva
 
 ## Who made Kutu?
 
-I'm a content creator, not a programmer. Ever since I started posting videos 10 years ago, I kept needing to download a clip, cut it, or get it under a size limit like Discord's 20 MB. Every tool I could find either had ads everywhere, put 1080p behind a paywall, or looked like it would give my PC ebola. So in 2025 I made the first Kutu, and here's how that turned out:
+I'm MMT-ElectriX, a Turkish content creator, I'm not a programmer. Ever since I first started posting videos 10 years ago, I kept needing to download a clip, cut it, or get it under a size limit like Discord's 20 MB. Every tool I could find either had ads everywhere, put 1080p behind a paywall, or looked like it would give my PC ebola. So in 2025 I made the first Kutu. That's it in the picture.
 
 ![The first Kutu from 2025: a small window with four buttons](docs/kutu_2025.png)
 
-In 2026 I rebuilt it from scratch with Claude, Anthropic's AI. Claude wrote the code. I decided what Kutu should do, tested every version on my own PC and on a clean Windows install, and kept sending back whatever felt wrong. Over 150 automated tests run before every release, so you can rest easy. All of the code is here for you to read.
+In 2026 I rebuilt it from scratch with Claude, Anthropic's AI. Claude wrote the code. I decided what Kutu should and shouldn't be, tested every version on my own PC and on a clean Windows install, and kept working until it became what I envisioned it to be. Over 200 automated tests run before every release, so you can rest easy.
+
+So Kutu is made by a creator, for creators. If something gets in the way of your editing, [tell me](https://github.com/MMT-Software/kutu/issues).
+
+All of the code is here for you to read.
 
 ## Support Kutu
 
