@@ -1,6 +1,6 @@
 """Kutu: a free, open-source media toolbox."""
 
-__version__ = "1.0.1"  # the one place the version lives; releases are tagged v<this>
+__version__ = "1.0.2"  # the one place the version lives; releases are tagged v<this>
 
 REPO_URL = "https://github.com/MMT-Software/kutu"
 ISSUES_URL = REPO_URL + "/issues/new"

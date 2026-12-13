@@ -45,7 +45,7 @@ Pick 10, 20 (Discord), 25 (Gmail) or 50 MB, or type your own. Kutu gives the bus
 
 ### Convert your files
 
-Drop in up to 10 files at once and pick a format for each one.
+Drop in up to 10 files at once and pick a format for each one. Kutu opens most image, video and audio files, including the AVIF images many websites use and the MTS files cameras record.
 
 - **Images:** PNG, JPG, WEBP
 - **Video:** MP4, MKV, MOV, GIF

@@ -57,6 +57,21 @@ def test_mixed_files_and_format_buttons(cv, pump, media, tmp_path):
     assert not bad.combo.isEnabled()
 
 
+def test_avif_on_the_convert_page(cv, pump, idle, tmp_path):
+    """The AVIF images websites serve now: accepted, shown with a thumbnail, converted to PNG."""
+    from PIL import Image
+    src = tmp_path / "from the web.avif"
+    Image.new("RGB", (400, 250), (40, 160, 220)).save(src, "AVIF")
+    cv.add_files([src])
+    pump(0.5)
+    f = cv.files[0]
+    assert f["kind"] == "image" and f.get("thumb") is not None
+    choose(pump, cv.file_list.rows[0], "png")
+    cv.start_selected()
+    idle(cv)
+    assert [p.suffix for p in Path(cv.outdir).rglob("*") if p.is_file()] == [".png"]
+
+
 def test_file_limit(cv, pump, media, tmp_path):
     many = []
     for i in range(MAX_FILES + 2):

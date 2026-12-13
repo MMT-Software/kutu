@@ -12,7 +12,8 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
 
 - Repo: github.com/MMT-Software/kutu (moved from MMT-ElectriX/kutu on Dec 6, 2026; GitHub redirects the old name)
 - Website: mmt-software.github.io/kutu (English) and /kutu/tr/ (Turkish), served from `docs/`
-- Latest release: 1.0.1. Everything on `main` since then goes out with the next version.
+- Latest release: 1.0.2 (Dec 13, 2026: "Last 15 minutes" list no longer stops at 6, Convert opens AVIF and
+  more audio/video formats). Everything on `main` since then goes out with the next version.
 
 ## Who does what
 
@@ -83,7 +84,8 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
 
 ## Releasing
 
-Follow `RELEASING.md`: bump `__version__` in `kutu_app/__init__.py`, push, wait for green, tag `vX.Y.Z`,
+Follow `RELEASING.md`: bump `__version__` in `kutu_app/__init__.py` and the version on both website
+download buttons (a test checks they match), push, wait for green, tag `vX.Y.Z`,
 GitHub makes a draft release, write the notes, publish. Installed copies offer the update by themselves.
 
 ## Status (Dec 10, 2026)
@@ -96,13 +98,25 @@ GitHub makes a draft release, write the notes, publish. Installed copies offer t
 
 ## Next up
 
-1. Website: lead with the creator angle (keep "free video downloader and converter" in the page
-   title for search) and make the English page say more than a copy of the README.
-2. FAQ (site in both languages and README): age-restricted videos don't work, for the same reason as
-   private ones.
-3. First-run setup page: the red "Missing" label (`setup_missing`) reads like an error before anything
+Done in Dec 2026: the website and README now lead with the creator angle ("A free toolbox for people who
+make videos", "Tailored for editors"), the FAQ covers age-restricted videos, and the personal note is the
+same on the site and in the README (he wrote the final text; change it only when he asks).
+
+1. First-run setup page: the red "Missing" label (`setup_missing`) reads like an error before anything
    went wrong. Use a calm, neutral "Not installed" style.
-4. 1.1.0: subtitles (SRT next to the video, language choice, auto-generated captions clearly labelled,
-   maybe burned in); save a video's thumbnail and a channel's avatar/banner; save a single frame as PNG.
-5. When WinGet merges: add `winget install MMT-ElectriX.Kutu` to the README and the site, and a release
+2. 2.0.0, built one feature at a time (he agreed it's big enough for 2.0):
+   - Custom download filenames: optional name field, original title when empty; no `[1080p]` tags on a
+     custom name; Kutu adds the extension (and strips one the user typed); show the final name under the
+     field (cleaned characters, " (2)" if taken) as text, never a popup; history shows the custom name and
+     keeps the original title and link. Playlists keep original names.
+   - Subtitles: language list from the preview info (no extra request); uploaded subtitles first,
+     auto-generated and auto-translated clearly labelled; SRT next to the video; burn-in optional (re-encode).
+   - Audio dubs: pick from the video's audio languages; original is the default; AI auto-dubs labelled.
+     Also fix the preview's size estimate, which can use a dubbed track's size (`_best_audio` ignores language).
+   - Channel links on the Download page (preferred over a 4th page): avatar/banner/name with save buttons,
+     newest videos in batches with thumbnails, tick to download, save any thumbnail. "Save thumbnail" on a
+     single video's preview card too.
+   - Single frame as PNG on the Convert page (videos you already have): type a time, see the frame, save.
+   - HEIC (iPhone photos) on Convert, only after testing with a real iPhone file.
+3. When WinGet merges: add `winget install MMT-ElectriX.Kutu` to the README and the site, and a release
    workflow step that submits new versions to WinGet automatically.

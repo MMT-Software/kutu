@@ -79,6 +79,63 @@ def test_unusual_sources_convert(run, tools, media, tmp_path, name):
         assert f[0].stat().st_size > 0
 
 
+_SINE = ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"]
+_PICTURE = ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25"]
+# How to make a 2-second sample of each input format added in 1.0.2 (FFmpeg picks the container from the extension)
+NEW_INPUTS = {
+    ".aiff": (_SINE, ["-c:a", "pcm_s16be"]),
+    ".aif": (_SINE, ["-c:a", "pcm_s16be"]),
+    ".caf": (_SINE, ["-c:a", "alac"]),
+    ".amr": (_SINE, ["-ar", "8000", "-ac", "1", "-c:a", "libopencore_amrnb", "-b:a", "12.2k"]),
+    ".ac3": (_SINE, ["-c:a", "ac3"]),
+    ".mka": (_SINE, ["-c:a", "flac"]),
+    ".oga": (_SINE, ["-c:a", "libvorbis"]),
+    ".mpg": (_PICTURE + _SINE, ["-c:v", "mpeg2video", "-c:a", "mp2"]),
+    ".mpeg": (_PICTURE + _SINE, ["-c:v", "mpeg2video", "-c:a", "mp2"]),
+    ".vob": (_PICTURE + _SINE, ["-c:v", "mpeg2video", "-c:a", "ac3"]),
+    ".mts": (_PICTURE + _SINE, ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "ac3"]),
+    ".m2ts": (_PICTURE + _SINE, ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "ac3"]),
+    ".ogv": (_PICTURE + _SINE, ["-c:v", "libtheora", "-c:a", "libvorbis"]),
+}
+
+
+@pytest.mark.parametrize("ext", sorted(NEW_INPUTS))
+def test_new_audio_and_video_inputs_convert(run, tools, tmp_path, ext):
+    """Each of these is accepted by Convert, so each must really convert: audio to MP3, video to MP4."""
+    import subprocess
+    inp, out = NEW_INPUTS[ext]
+    src = tmp_path / f"sample{ext}"
+    made = subprocess.run([tools.ffmpeg, "-y", "-v", "error", *inp, "-t", "2", *out, str(src)], capture_output=True)
+    if made.returncode != 0:  # e.g. a Linux FFmpeg without the AMR encoder: nothing to convert from
+        pytest.skip(f"this FFmpeg can't make a {ext} sample: {made.stderr.decode(errors='replace')[-200:]}")
+    kind = engine.kind_of(src)
+    assert kind == ("video" if inp is not _SINE and _PICTURE[3] in inp else "audio")
+    fmt = "mp3" if kind == "audio" else "mp4"
+    f, _ = run(lambda r: engine.convert_file(r, tools, src, fmt, tmp_path / "out", 1.0, None))
+    assert f[0].suffix == "." + fmt and abs(dur(tools, f[0]) - 2) < 0.3
+
+
+@pytest.mark.parametrize("target", ["png", "jpg", "webp"])
+def test_avif_converts(run, tools, tmp_path, target):
+    """AVIF images (common on websites now) go through Pillow, which reads them on its own."""
+    from PIL import Image
+    src = tmp_path / "picture.avif"
+    Image.new("RGBA", (320, 200), (255, 120, 0, 160)).save(src, "AVIF")
+    assert engine.kind_of(src) == "image"
+    f, _ = run(lambda r: engine.convert_file(r, tools, src, target, tmp_path / "out", 1.0, None))
+    with Image.open(f[0]) as im:
+        assert f[0].suffix == "." + target and im.size == (320, 200)
+
+
+def test_every_accepted_extension_is_tested():
+    """Adding an extension to Convert without a real conversion test for it should fail here."""
+    original = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".ico", ".jfif",
+                ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".wma",
+                ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".wmv", ".m4v", ".3gp", ".ts"}
+    tested = original | set(NEW_INPUTS) | {".avif"}
+    assert engine.IMAGE_EXT | engine.AUDIO_EXT | engine.VIDEO_EXT == tested
+
+
 def test_image_with_transparency(run, tools, media, tmp_path):
     f, _ = run(lambda r: engine.convert_file(r, tools, media / "transparent.webp", "png", tmp_path, 1.0, None))
     assert f[0].suffix == ".png"

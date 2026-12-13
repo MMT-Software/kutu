@@ -301,6 +301,21 @@ def test_capital_i_is_told_apart_from_lowercase_l(window):
     assert not missing, f"no serifed I in: {sorted(set(missing))[:10]}"
 
 
+def test_last_15_minutes_shows_everything_from_the_last_15_minutes(window, pump):
+    """It once stopped at 6 entries. The time is the only limit: all recent jobs show, older ones don't."""
+    w = window
+    for i in range(10):
+        e = w.history.add(kind="convert", title=f"Recent {i}", quality="", speed=1.0, format="png", source=f"f{i}")
+        w.history.update(e["id"], status="ok")
+    old = w.history.add(kind="convert", title="Old one", quality="", speed=1.0, format="png", source="old")
+    w.history.update(old["id"], status="ok", time=time.time() - (ui.RECENT_MINUTES + 1) * 60)
+    w.go(ui.PAGE_CONVERT)
+    w._refresh_history()
+    pump()
+    titles = [r.e["title"] for r in w.sessions[ui.PAGE_CONVERT]["list"].rows]
+    assert sorted(titles) == sorted(f"Recent {i}" for i in range(10))
+
+
 def test_clear_only_shows_when_there_is_something_to_clear(window, pump):
     w = window
     w.go(ui.PAGE_HOME)

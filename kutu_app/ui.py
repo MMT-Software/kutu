@@ -2543,12 +2543,13 @@ class KutuWindow(QMainWindow):
         sess = self.sessions[page]
         kinds = ("video", "audio") if page == PAGE_DOWNLOAD else ("convert",)
         since = time.time() - RECENT_MINUTES * 60
+        # no count limit: the 15 minutes are the limit (a cap of 6 used to hide finished jobs)
         entries = [e for e in self.history.entries if e.get("kind") in kinds and
-                   (e.get("status") in ("running", "queued") or e.get("time", 0) >= since)][:6]
+                   (e.get("status") in ("running", "queued") or e.get("time", 0) >= since)]
         sess["box"].setVisible(bool(entries))
         sess["label"].setText(self.t("this_session"))
         if entries:
-            sess["list"].rebuild(entries, self.t, self.history.thumb_path, fit=True,
+            sess["list"].rebuild(entries, self.t, self.history.thumb_path, fit=True, limit=len(entries),
                                  key=(self._list_key(), tuple(e["id"] for e in entries)))
 
     def _list_key(self) -> tuple:

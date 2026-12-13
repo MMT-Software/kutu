@@ -21,9 +21,13 @@ from .tools import IS_WIN, NO_WINDOW, Tools, app_dir, data_dir, kill_tree  # noq
 # Popen options so a cancel can take down the whole process tree
 _GROUP = {} if IS_WIN else {"start_new_session": True}
 
-IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".ico", ".jfif"}
-AUDIO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".wma"}
-VIDEO_EXT = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".wmv", ".m4v", ".3gp", ".ts"}
+# What Convert accepts. Images go through Pillow (AVIF included), audio and video through FFmpeg.
+# Every format here is checked by a real conversion in tests/test_engine.py.
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".ico", ".jfif", ".avif"}
+AUDIO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".wma",
+             ".aiff", ".aif", ".caf", ".amr", ".ac3", ".mka", ".oga"}
+VIDEO_EXT = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".wmv", ".m4v", ".3gp", ".ts",
+             ".mpg", ".mpeg", ".vob", ".mts", ".m2ts", ".ogv"}
 
 VIDEO_FORMATS = ["mp4", "mkv", "mov"]
 AUDIO_FORMATS = ["mp3", "m4a", "wav", "flac", "opus"]
