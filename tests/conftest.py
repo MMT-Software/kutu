@@ -46,7 +46,14 @@ MEDIA_SPECS = {
     "song.wav": (_TONE, ["-t", "5", "-ac", "1"]),
     "transparent.webp": (["-f", "lavfi", "-i", "color=c=red@0.5:size=300x200,format=rgba"],
                          ["-frames:v", "1", "-c:v", "libwebp", "-lossless", "1"]),
+    # a video like YouTube serves it: picture and sound apart, the sound in two languages (told apart
+    # here by sample rate: English 48 kHz, the Spanish dub 22.05 kHz)
+    "dub_video.mp4": (["-f", "lavfi", "-i", "color=c=gray:size=640x360:rate=25"],
+                      ["-t", "4", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"]),
+    "dub_en.m4a": (["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"], ["-t", "4", "-c:a", "aac"]),
+    "dub_es.m4a": (["-f", "lavfi", "-i", "sine=frequency=660:sample_rate=22050"], ["-t", "4", "-c:a", "aac"]),
 }
+SUBS = "1\n00:00:00,500 --> 00:00:01,500\nHello there\n\n2\n00:00:02,000 --> 00:00:03,500\nSecond line\n"
 PLAYLISTS = {
     "pl.html": '<html><head><title>Out Of Context</title></head><body>\n<video src="odd_size.mp4"></video>'
                '<video src="green_vp9.webm"></video><video src="clip_b.mp4"></video>\n</body></html>',
@@ -76,6 +83,7 @@ def media() -> Path:
             tmp.replace(MEDIA / name)
     for name, html in PLAYLISTS.items():
         (MEDIA / name).write_text(html, encoding="utf-8")
+    (MEDIA / "dub.en.srt").write_bytes(SUBS.encode("utf-8"))
     return MEDIA
 
 

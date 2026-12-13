@@ -269,3 +269,142 @@ def test_shrinking_a_wide_video_keeps_youtubes_quality_names(run, tools, tmp_pat
     assert p["w"] == round(tier * 16 / 9 / 2) * 2, "the width fills that quality's 16:9 frame (1280 for 720p)"
     assert abs(p["w"] / p["h"] - 1920 / 864) < 0.02, "and the picture keeps its shape"
     assert f[0].stat().st_size <= engine.fit_limit(2)
+
+
+# ---------------------------------------------------------------- dubs and subtitles
+def yt_like_info(server: str) -> dict:
+    """What yt-dlp says about a YouTube video with a dub and subtitles, pointing at the local test server.
+    YouTube marks each audio track in its link: acont=original, dubbed (people) or dubbed-auto (AI)."""
+    import time
+    return {
+        "id": "dubtest", "title": "Dub test", "extractor": "generic", "extractor_key": "Generic",
+        "webpage_url": f"{server}/dub_video.mp4", "duration": 4.0, "_kutu_fetched": time.time(),
+        "formats": [
+            {"format_id": "v", "url": f"{server}/dub_video.mp4", "ext": "mp4", "protocol": "http",
+             "vcodec": "avc1.64001e", "acodec": "none", "width": 640, "height": 360, "tbr": 300},
+            {"format_id": "a-en", "url": f"{server}/dub_en.m4a?xtags=acont%3Doriginal%3Alang%3Den", "ext": "m4a",
+             "protocol": "http", "vcodec": "none", "acodec": "mp4a.40.2", "language": "en",
+             "language_preference": 10, "abr": 128, "tbr": 128, "format_note": "English original (default), medium"},
+            {"format_id": "a-es", "url": f"{server}/dub_es.m4a?xtags=acont%3Ddubbed-auto%3Alang%3Des", "ext": "m4a",
+             "protocol": "http", "vcodec": "none", "acodec": "mp4a.40.2", "language": "es",
+             "language_preference": -1, "abr": 160, "tbr": 160, "format_note": "Spanish, medium"},
+        ],
+        "subtitles": {"en": [{"url": f"{server}/dub.en.srt", "ext": "srt", "name": "English"}]},
+        "automatic_captions": {},
+    }
+
+
+def sample_rate(tools, path) -> int:
+    import subprocess
+    out = subprocess.run([tools.ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries",
+                          "stream=sample_rate", "-of", "csv=p=0", str(path)], capture_output=True, text=True).stdout
+    return int(out.strip())
+
+
+def test_audio_tracks_and_subtitle_options():
+    info = yt_like_info("http://x")
+    info["formats"].append({"format_id": "a-de", "url": "http://x/de?xtags=acont%3Ddubbed", "vcodec": "none",
+                            "acodec": "opus", "language": "de", "format_note": "German, medium"})
+    info["formats"].append({"format_id": "a-desc", "url": "http://x/d?xtags=acont%3Ddescriptive", "vcodec": "none",
+                            "acodec": "opus", "language": "fr", "format_note": "French descriptive"})
+    assert [(a["lang"], a["kind"], a["name"]) for a in engine.audio_tracks(info)] == [
+        ("en", "original", "English"), ("de", "dubbed", "German"), ("es", "ai", "Spanish")]  # no audio description
+    one = yt_like_info("http://x")
+    one["formats"] = one["formats"][:2]
+    assert engine.audio_tracks(one) == [], "one language: nothing to pick"
+
+    info["subtitles"]["live_chat"] = [{"url": "x"}]
+    info["automatic_captions"] = {
+        "en-orig": [{"url": "a", "name": "English (Original)"}], "en": [{"url": "a", "name": "English"}],
+        "tr": [{"url": "b", "name": "Turkish"}], "ja": [{"url": "c", "name": "Japanese"}],
+        "tr-en": [{"url": "d", "name": "Turkish from English"}],  # an uploaded one translated: skipped here
+    }
+    got = [(s["key"], s["lang"], s["kind"]) for s in engine.subtitle_options(info)]
+    assert got == [("en", "en", "uploaded"), ("en-orig", "en", "auto"), ("tr", "tr", "translated"),
+                   ("ja", "ja", "translated")]
+    info["automatic_captions"] = {"tr-en": [{"url": "d", "name": "Turkish from English"}]}
+    assert [(s["key"], s["lang"], s["kind"]) for s in engine.subtitle_options(info)] == [
+        ("en", "en", "uploaded"), ("tr-en", "tr", "translated")], "no auto-generated one: translations of uploaded"
+
+
+def test_size_estimate_uses_the_original_language(server):
+    """The Spanish dub here has the higher bitrate; the estimate used to pick it just for that."""
+    s = engine.summarize(yt_like_info(server))
+    assert s["audio_bytes"] == pytest.approx(128 * 1000 / 8 * 4, rel=0.01)
+
+
+def test_shift_srt_follows_cut_and_speed():
+    src = ("1\n00:00:01,000 --> 00:00:03,000\n​ Hi ​\n\n"
+           "2\n00:00:03,000 --> 00:00:04,000\nHi\n\n"  # the same words again: one longer line
+           "3\n00:00:10,500 --> 00:00:12,000\nlater\n\n4\n00:00:20,000 --> 00:00:21,000\ngone\n")
+    assert engine.shift_srt(src) == ("1\n00:00:01,000 --> 00:00:04,000\nHi\n\n"
+                                     "2\n00:00:10,500 --> 00:00:12,000\nlater\n\n"
+                                     "3\n00:00:20,000 --> 00:00:21,000\ngone\n\n")
+    assert engine.shift_srt(src, (2, 11), 2.0) == ("1\n00:00:00,000 --> 00:00:01,000\nHi\n\n"
+                                                   "2\n00:00:04,250 --> 00:00:04,500\nlater\n\n")
+    rolling = ("1\n00:00:00,000 --> 00:00:04,000\none\n\n2\n00:00:02,000 --> 00:00:06,000\ntwo\n\n"
+               "3\n00:00:04,000 --> 00:00:08,000\nthree\n")
+    assert engine.shift_srt(rolling, rolling=True) == ("1\n00:00:00,000 --> 00:00:02,000\none\n\n"
+                                                       "2\n00:00:02,000 --> 00:00:04,000\ntwo\n\n"
+                                                       "3\n00:00:04,000 --> 00:00:08,000\nthree\n\n")
+    assert engine.shift_srt("nothing useful") == ""
+
+
+def test_download_with_dub_and_subtitles(run, tools, server, tmp_path):
+    info = yt_like_info(server)
+    s = engine.summarize(info)
+    sub = s["subs"][0]
+    f, _ = run(lambda r: engine.download_video(r, tools, info["webpage_url"], tmp_path, info=info, cut=(1, 3),
+                                               name="Dubbed", audio_lang="es", sub=sub))
+    assert f[0].name == "Dubbed.mp4" and sample_rate(tools, f[0]) == 22050, "the Spanish dub"
+    srt = tmp_path / "Dubbed.srt"
+    assert srt.read_text(encoding="utf-8") == ("1\n00:00:00,000 --> 00:00:00,500\nHello there\n\n"
+                                               "2\n00:00:01,000 --> 00:00:02,000\nSecond line\n\n"), "timed to the clip"
+    f, _ = run(lambda r: engine.download_video(r, tools, info["webpage_url"], tmp_path, info=info, name="Plain"))
+    assert sample_rate(tools, f[0]) == 48000 and not (tmp_path / "Plain.srt").exists(), "original, no subtitles"
+    a, _ = run(lambda r: engine.download_audio(r, tools, info["webpage_url"], tmp_path / "a", fmt="m4a", info=info,
+                                               audio_lang="es"))
+    assert sample_rate(tools, a[0]) == 22050, "a dub works for audio downloads too"
+
+
+def test_missing_subtitles_still_save_the_video(run, tools, server, tmp_path):
+    info = yt_like_info(server)
+    info["subtitles"] = {"fr": [{"url": f"{server}/nope.fr.srt", "ext": "srt", "name": "French"}]}
+    sub = engine.subtitle_options(info)[0]
+
+    def go(r):
+        files = engine.download_video(r, tools, info["webpage_url"], tmp_path, info=info, name="NoSubs", sub=sub)
+        return files, r.subs_missing
+    (f, missing), _ = run(go)
+    assert f[0].name == "NoSubs.mp4" and missing and not (tmp_path / "NoSubs.srt").exists()
+
+
+def test_burned_in_subtitles(run, tools, server, tmp_path):
+    """Burned in: the words are part of the picture, and no SRT is left next to it. The work folder can
+    have spaces and an apostrophe in its path (FFmpeg's subtitles filter is picky about those)."""
+    import subprocess
+    from PIL import Image, ImageChops
+    info = yt_like_info(server)
+    sub = engine.summarize(info)["subs"][0]
+    out = tmp_path / "it's a folder"
+    work = tmp_path / "Mert's PC" / "work"
+    work.mkdir(parents=True)
+    real = engine.new_work_dir
+    engine.new_work_dir = lambda: Path(__import__("tempfile").mkdtemp(dir=work))
+    try:
+        burned, _ = run(lambda r: engine.download_video(r, tools, info["webpage_url"], out, info=info, name="Burned",
+                                                        sub=sub, burn=True))
+    finally:
+        engine.new_work_dir = real
+    plain, _ = run(lambda r: engine.download_video(r, tools, info["webpage_url"], out, info=info, name="Plain"))
+    assert not list(out.glob("*.srt"))
+
+    def frame(p):
+        png = tmp_path / (p.stem + ".png")
+        subprocess.run([tools.ffmpeg, "-v", "error", "-y", "-ss", "1", "-i", str(p), "-frames:v", "1", str(png)],
+                       check=True)
+        return Image.open(png).convert("L")
+    diff = ImageChops.difference(frame(burned[0]), frame(plain[0]))
+    w, h = diff.size
+    assert diff.crop((0, h * 2 // 3, w, h)).getbbox(), "text at the bottom of the picture"
+    assert not diff.point(lambda v: 255 if v > 40 else 0).crop((0, 0, w, h // 2)).getbbox(), "and only there"

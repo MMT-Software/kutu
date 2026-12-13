@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from PySide6.QtWidgets import QLabel
+
 from kutu_app import engine
 
 
@@ -270,3 +272,129 @@ def test_try_again_after_a_failed_preview(window, pump, server, monkeypatch):
     pump(0.3)
     assert len(calls) == 2 and w.pv_retry.isHidden() and w.url.text().endswith("clip_b.mp4")
     assert w.dl_btn.isEnabled()
+
+
+# ---------------------------------------------------------------- audio and subtitles
+def _yt_like(monkeypatch, server, **change):
+    """Make the preview see a YouTube-like video: a Spanish AI dub and English subtitles."""
+    from tests.test_engine import yt_like_info
+    info = yt_like_info(server)
+    info.update(change)
+    monkeypatch.setattr(engine, "fetch_info", lambda *a, **k: dict(info))
+    return info
+
+
+def _items(combo) -> list[str]:
+    return [combo.itemText(i) for i in range(combo.count()) if combo.itemText(i)]
+
+
+def test_audio_and_subtitles_only_when_the_video_has_a_choice(window, pump, server, monkeypatch):
+    w = window
+    w.open_download("video")
+    pump()
+    w.url.setText(f"{server}/clip_b.mp4")
+    assert pump(15, lambda: w.info is not None)
+    pump(0.2)
+    assert w.av_link.isHidden(), "one language, no subtitles: nothing to offer"
+    _yt_like(monkeypatch, server)
+    w.url.setText(f"{server}/dub_video.mp4")
+    assert pump(15, lambda: w.info is not None and w.info.get("id") == "dubtest")
+    pump(0.2)
+    assert w.av_link.isVisible() and w.av_box.isHidden(), "tucked behind the link"
+    w.av_link.click()
+    pump()
+    assert w.av_box.isVisible() and w.av_link.isHidden()
+    assert _items(w.dl_audio) == ["English (original)", "Español (AI dub)"]
+    assert _items(w.dl_subs) == ["None", "English"]
+    assert w.dl_burn.isHidden() and w.av_hint.isHidden(), "nothing to say until subtitles are picked"
+    w.dl_subs.setCurrentIndex(w.dl_subs.findText("English"))
+    pump()
+    assert w.dl_burn.isVisible() and w.av_hint.text() == w.t("av_hint_srt")
+    w.dl_burn.setChecked(True)
+    pump()
+    assert w.av_hint.text() == w.t("av_hint_burn"), "the line says what will happen, and changes with the switch"
+    w.seg.set("audio", emit=True)
+    pump()
+    assert w.av_audio_field.isVisible() and w.av_subs_field.isHidden() and w.av_hint.isHidden(), \
+        "dubs work for audio, subtitles don't"
+    assert w._av_sub() is None and not w._av_burn()
+    w.seg.set("video", emit=True)
+    pump()
+    w.av_close.click()
+    pump()
+    assert w.av_box.isHidden() and w.av_link.isVisible()
+    assert w._av_audio() is None and w._av_sub() is None and not w.dl_burn.isChecked(), "closing = the defaults"
+
+
+def test_only_subtitles_or_only_dubs(window, pump, server, monkeypatch):
+    from tests.test_engine import yt_like_info
+    w = window
+    w.open_download("audio")
+    pump()
+    _yt_like(monkeypatch, server, formats=yt_like_info(server)["formats"][:2])  # subtitles, one language
+    w.url.setText(f"{server}/dub_video.mp4")
+    assert pump(15, lambda: w.info is not None)
+    pump(0.2)
+    assert w.av_link.isHidden(), "audio tab, and the only choice is subtitles"
+    w.seg.set("video", emit=True)
+    pump()
+    assert w.av_link.isVisible()
+    w.av_link.click()
+    pump()
+    assert w.av_subs_field.isVisible() and w.av_audio_field.isHidden()
+
+
+def test_subtitle_list_puts_your_languages_first(window, pump, server, monkeypatch):
+    w = window
+    auto = {"en-orig": [{"url": "a", "name": "English (Original)"}], "ja": [{"url": "b", "name": "Japanese"}],
+            "de": [{"url": "c", "name": "German"}], "tr": [{"url": "d", "name": "Turkish"}],
+            "fr": [{"url": "e", "name": "French"}]}
+    _yt_like(monkeypatch, server, automatic_captions=auto)
+    monkeypatch.setattr(w, "_pref_langs", lambda: ["tr", "en"])  # a Turkish Windows, Kutu in English
+    w.open_download("video")
+    pump()
+    w.url.setText(f"{server}/dub_video.mp4")
+    assert pump(15, lambda: w.info is not None)
+    pump(0.2)
+    tr = w.t("av_translated")
+    assert _items(w.dl_subs) == ["None", "English", f"English ({w.t('av_auto')})",
+                                 f"Türkçe ({tr})", f"Deutsch ({tr})", f"Français ({tr})", f"日本語 ({tr})"]
+    assert w.dl_subs.maxVisibleItems() <= 15, "a long list scrolls instead of covering the window"
+
+
+def test_download_passes_dub_and_subtitles(window, pump, server, monkeypatch, tmp_path):
+    w = window
+    _yt_like(monkeypatch, server)
+    got = {}
+
+    def fake(r, tools, url, out, *args):
+        got["args"] = args
+        r.subs_missing = True  # as if the site refused the subtitles
+        f = tmp_path / "Dub test [360p].mp4"
+        f.write_bytes(b"x")
+        return [f]
+    monkeypatch.setattr(engine, "download_video", fake)
+    w.open_download("video")
+    pump()
+    w.url.setText(f"{server}/dub_video.mp4")
+    assert pump(15, lambda: w.info is not None)
+    pump(0.2)
+    sig_before = w._dl_sig()
+    w.av_link.click()
+    w.dl_audio.setCurrentIndex(1)
+    w.dl_subs.setCurrentIndex(w.dl_subs.findText("English"))
+    w.dl_burn.setChecked(True)
+    pump()
+    assert w._dl_sig() != sig_before, "a different job than the plain download"
+    w.dl_btn.click()
+    assert pump(15, lambda: "args" in got and w.job is None)
+    audio_lang, sub, burn = got["args"][-3:]
+    assert audio_lang == "es" and sub["key"] == "en" and sub["kind"] == "uploaded" and burn is True
+    pump(0.3)
+    titles = [l.text() for t in w.toasts.visible() for l in t.findChildren(QLabel)]
+    assert w.t("subs_missing_title") in titles, "you hear about missing subtitles"
+    monkeypatch.undo()  # the real preview again
+    w.url.setText(f"{server}/clip_b.mp4")
+    assert pump(15, lambda: w.info is not None and w.info.get("id") != "dubtest")
+    pump(0.2)
+    assert w.av_box.isHidden() and w._av_audio() is None and w._av_sub() is None, "a new link starts fresh"

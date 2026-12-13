@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
-from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QLocale, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QMessageBox as _QMB,
@@ -606,6 +606,15 @@ class KutuWindow(QMainWindow):
         self.cut_link.setIcon(QIcon(asset("cut.svg")))
         self.cut_link.clicked.connect(lambda: self._set_dl_cut(True))
         line2.addWidget(self.cut_link)
+        # audio and subtitles: behind a link too, and only offered when the video has a choice
+        self._av_open = False
+        self.av_link = QPushButton()
+        self.av_link.setObjectName("link")
+        self.av_link.setCursor(Qt.PointingHandCursor)
+        self.av_link.setIcon(QIcon(asset("subtitles.svg")))
+        self.av_link.clicked.connect(lambda: self._set_av(True))
+        self.av_link.hide()
+        line2.addWidget(self.av_link)
         line2.addStretch(1)
         line2.addLayout(ef)
         card.lay.addLayout(line2)
@@ -643,6 +652,42 @@ class KutuWindow(QMainWindow):
         cv.addWidget(self.dl_cut_tip)
         self.cut_row.hide()
         card.lay.addWidget(self.cut_row)
+        self.av_box = QFrame()
+        self.av_box.setObjectName("plist")
+        av = QVBoxLayout(self.av_box)
+        av.setContentsMargins(12, 10, 12, 10)
+        av.setSpacing(8)
+        ar = QHBoxLayout()
+        ar.setSpacing(12)
+        self.av_audio_label, self.av_subs_label = muted(), muted()
+        self.dl_audio, self.dl_subs = QComboBox(), QComboBox()
+        for c in (self.dl_audio, self.dl_subs):
+            c.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            c.setMaxVisibleItems(15)  # ~150 translated languages scroll instead of covering the window
+            c.setObjectName("avCombo")  # style.py: a scrolling list (the limit above needs it), same rows as the rest
+            c.currentIndexChanged.connect(lambda _i: self._update_av())
+        self.av_audio_field, self.av_subs_field = QWidget(), QWidget()
+        for w, lab, c in ((self.av_audio_field, self.av_audio_label, self.dl_audio),
+                          (self.av_subs_field, self.av_subs_label, self.dl_subs)):
+            w.setLayout(field(lab, c))
+            w.layout().setContentsMargins(0, 0, 0, 0)
+            ar.addWidget(w)
+        ar.addStretch(1)
+        self.av_close = QPushButton()
+        self.av_close.setObjectName("link")
+        self.av_close.setCursor(Qt.PointingHandCursor)
+        self.av_close.clicked.connect(lambda: self._set_av(False))
+        ar.addWidget(self.av_close, 0, Qt.AlignTop)
+        av.addLayout(ar)
+        self.dl_burn = Toggle()
+        self.dl_burn.toggled.connect(lambda _on: self._update_av())
+        av.addWidget(self.dl_burn)
+        self.av_hint = muted()  # what will happen, in words: an SRT next to the video, or burned in
+        self.av_hint.setObjectName("tiny")
+        self.av_hint.setWordWrap(True)
+        av.addWidget(self.av_hint)
+        self.av_box.hide()
+        card.lay.addWidget(self.av_box)
 
         self.dl_btn = PrimaryButton()
         self.dl_btn.clicked.connect(self.start_download)
@@ -1077,6 +1122,12 @@ class KutuWindow(QMainWindow):
         self.dl_fit.retranslate(t)
         self.edit_friendly.setText(t("edit_friendly"))
         self.cut_link.setText(" " + t("cut_link"))
+        self.av_link.setText(" " + t("av_link"))
+        self.av_audio_label.setText(t("av_audio").upper())
+        self.av_subs_label.setText(t("av_subs").upper())
+        self.av_close.setText(t("av_close"))
+        self.dl_burn.setText(t("av_burn"))
+        self._fill_av()
         self.pv_retry.setText(" " + t("setup_retry"))  # a space after the icon, like the ✂ link
         self.dl_cut_from_label.setText(t("cut_dl_from"))
         self.dl_cut_to_label.setText(t("cut_to"))
@@ -1139,6 +1190,8 @@ class KutuWindow(QMainWindow):
         speak(self.pv_clear, t("clear"))
         speak(self.dl_cut_from, t("cut_dl_from"), t("cut_tip"))
         speak(self.dl_cut_to, t("cut_dl_from") + " … " + t("cut_to"), t("cut_tip"))
+        speak(self.dl_audio, t("av_audio"))
+        speak(self.dl_subs, t("av_subs"))
         speak(self.drop.clear_btn, t("cv_clear_all"))
         speak(self.hlist, t("recent"))
         for sess in self.sessions.values():
@@ -1294,6 +1347,7 @@ class KutuWindow(QMainWindow):
             self.preview.hide()
             self.picker.hide()
             self._reset_name()
+            self._reset_av()
             self._fill_formats()
             self._fill_quality()
             return
@@ -1309,6 +1363,7 @@ class KutuWindow(QMainWindow):
         if self.cut_row.isVisible():  # a range typed for the previous video doesn't belong to this one
             self._set_dl_cut(False)
         self._reset_name()  # so does a name typed for it
+        self._reset_av()
         self.preview.show()
         self.pv_thumb.clear()
         self.pv_title.setText(short_url(url, 70))
@@ -1374,6 +1429,7 @@ class KutuWindow(QMainWindow):
         self.dl_cut_to.setPlaceholderText(engine.fmt_duration(s.get("duration")) or self.t("cut_end"))
         self._fill_formats()
         self._fill_quality()
+        self._fill_av()
         if getattr(self, "_start_when_ready", "") == url:  # Enter was pressed while it was loading
             self._start_when_ready = ""
             self.start_download()
@@ -1406,6 +1462,7 @@ class KutuWindow(QMainWindow):
         key = e.key if isinstance(e, KutuError) else "err_generic"
         self._pv_state(key, error=True)
         self._reset_name()
+        self._reset_av()
         self._start_when_ready = ""
         detail = (getattr(e, "detail", "") or str(e)).strip()
         if not (self.job and self.job_ctx.get("panel") is self.dl_status):  # never over a running job's log
@@ -1423,7 +1480,7 @@ class KutuWindow(QMainWindow):
         for w in (self.q_field, self.edit_friendly, self.ef_help):
             w.setVisible(video)
         self._fill_formats()
-        self._update_dl_button()
+        self._update_av()  # subtitles are a video thing; dubs work for both
 
     def _fill_formats(self):
         video = self.seg.value == "video"
@@ -1544,6 +1601,115 @@ class KutuWindow(QMainWindow):
             if hh == h:
                 return size
         return None
+
+    # ---------------------------------------------------------------- audio and subtitles
+    def _lang_name(self, code: str, fallback: str) -> str:
+        """A language in its own words (Español, Türkçe, 日本語), so it reads right in any Kutu language."""
+        loc = QLocale(code)
+        if loc.language() in (QLocale.C, QLocale.AnyLanguage):
+            return fallback
+        plain = {"en": "English", "es": "Español"}  # Qt says "American English", "Español de España"
+        if code.lower() in plain:
+            return plain[code.lower()]
+        name = loc.nativeLanguageName()
+        return (name[:1].upper() + name[1:]) if name else fallback
+
+    def _pref_langs(self) -> list[str]:
+        """Your Windows language and your Kutu language: listed first."""
+        out = []
+        for code in (QLocale.system().name(), self.t.lang):
+            base = code.replace("_", "-").split("-")[0].lower()
+            if base and base not in out:
+                out.append(base)
+        return out
+
+    def _fill_av(self):
+        """Fill the Audio and Subtitles lists from the preview, keeping what's picked."""
+        s = self.summary or {}
+        keep_a, keep_s = self.dl_audio.currentData(), (self.dl_subs.currentData() or {}).get("key")
+        t = self.t
+        for c in (self.dl_audio, self.dl_subs):
+            c.blockSignals(True)
+            c.clear()
+        pref = self._pref_langs()
+
+        def order(x):  # your languages first, then A to Z as shown
+            base = x["lang"].split("-")[0].lower()
+            return (pref.index(base) if base in pref else len(pref), x["shown"].lower())
+        tags = {"original": t("av_original"), "ai": t("av_ai_dub")}
+        tracks = [dict(x, shown=self._lang_name(x["lang"], x["name"])) for x in s.get("audio_tracks") or []]
+        for kind in ("original", "dubbed", "ai"):  # the original, then dubs by people, then AI dubs
+            for tr in sorted((x for x in tracks if x["kind"] == kind), key=order):
+                tag = tags.get(kind)
+                self.dl_audio.addItem(f"{tr['shown']} ({tag})" if tag else tr["shown"],
+                                      "" if kind == "original" else tr["lang"])
+        subs = [dict(x, shown=self._lang_name(x["lang"], x["name"])) for x in s.get("subs") or []]
+        self.dl_subs.addItem(t("av_no_subs"), None)
+        for kind, tag in (("uploaded", ""), ("auto", t("av_auto")), ("translated", t("av_translated"))):
+            group = sorted((x for x in subs if x["kind"] == kind), key=order)
+            if group:
+                self.dl_subs.insertSeparator(self.dl_subs.count())
+            for x in group:
+                self.dl_subs.addItem(f"{x['shown']} ({tag})" if tag else x["shown"],
+                                     {k: x[k] for k in ("key", "lang", "kind")})
+        self.dl_audio.setCurrentIndex(max(0, self.dl_audio.findData(keep_a)) if keep_a else 0)
+        si = next((i for i in range(self.dl_subs.count()) if (self.dl_subs.itemData(i) or {}).get("key") == keep_s), 0)
+        self.dl_subs.setCurrentIndex(si if keep_s else 0)
+        for c in (self.dl_audio, self.dl_subs):
+            c.blockSignals(False)
+        self._update_av()
+
+    def _av_has(self) -> tuple[bool, bool]:
+        """(other audio languages?, subtitles?) for the video in the preview and the current tab."""
+        s = self.summary or {}
+        if not s or s.get("playlist"):
+            return False, False
+        return bool(s.get("audio_tracks")), self.seg.value == "video" and bool(s.get("subs"))
+
+    def _set_av(self, on: bool):
+        self._av_open = on
+        if not on:  # closing it means: original audio, no subtitles
+            self.dl_audio.setCurrentIndex(0)
+            self.dl_subs.setCurrentIndex(0)
+            self.dl_burn.setChecked(False)
+        self._update_av()
+        if on:
+            first = self.dl_audio if self.av_audio_field.isVisibleTo(self.av_box) else self.dl_subs
+            first.setFocus(Qt.TabFocusReason)
+
+    def _reset_av(self):
+        self._av_open = False
+        self.dl_burn.setChecked(False)
+        for c in (self.dl_audio, self.dl_subs):
+            c.blockSignals(True)
+            c.clear()
+            c.blockSignals(False)
+        self._update_av()
+
+    def _update_av(self):
+        has_a, has_s = self._av_has()
+        if not (has_a or has_s):
+            self._av_open = False
+        self.av_link.setVisible((has_a or has_s) and not self._av_open)
+        self.av_box.setVisible(self._av_open)
+        self.av_audio_field.setVisible(has_a)
+        self.av_subs_field.setVisible(has_s)
+        sub = self._av_sub()
+        self.dl_burn.setVisible(bool(sub))
+        self.av_hint.setVisible(bool(sub))
+        if sub:
+            self.av_hint.setText(self.t("av_hint_burn" if self.dl_burn.isChecked() else "av_hint_srt"))
+        self._update_dl_button()
+
+    def _av_audio(self) -> Optional[str]:
+        """The dub picked, or None for the original."""
+        return (self.dl_audio.currentData() or None) if (self._av_open and self._av_has()[0]) else None
+
+    def _av_sub(self) -> Optional[dict]:
+        return self.dl_subs.currentData() if (self._av_open and self._av_has()[1]) else None
+
+    def _av_burn(self) -> bool:
+        return bool(self._av_sub()) and self.dl_burn.isChecked()
 
     def _reset_name(self):
         self.dl_name.clear()
@@ -1797,12 +1963,14 @@ class KutuWindow(QMainWindow):
             fit_mb = None
         name = None if items else (self._custom_name() or None)
         if mode == "video":
+            audio_lang, sub, burn = self._av_audio(), self._av_sub(), self._av_burn()
             fn = lambda r: engine.download_video(r, self.tools, url, out, h, ef, sp, fmt, info, items, cut,  # noqa: E731
-                                                 fit_mb, force, name)
+                                                 fit_mb, force, name, audio_lang, sub, burn)
             quality = self._q_label(h) if h else "best"  # translated when shown, not when saved
         else:
+            audio_lang = self._av_audio()
             fn = lambda r: engine.download_audio(r, self.tools, url, out, sp, fmt, info, items, cut, fit_mb,  # noqa: E731
-                                                 force, name)
+                                                 force, name, audio_lang)
             quality = ""
         thumb = self.thumb_bytes if (info or items) else None
         sig = self._dl_sig()
@@ -1828,7 +1996,8 @@ class KutuWindow(QMainWindow):
         items = self.picker.selected() if (self.summary or {}).get("playlist") else []
         return ("dl", mode, self.url.text().strip(), h, self.format.currentData(), self.speed.currentData(),
                 self.edit_friendly.isChecked() if mode == "video" else None, tuple(items), self._dl_cut()[0],
-                self.dl_fit.value() if self.dl_fit.combo.isEnabled() else None, self._custom_name())
+                self.dl_fit.value() if self.dl_fit.combo.isEnabled() else None, self._custom_name(),
+                self._av_audio(), (self._av_sub() or {}).get("key"), self._av_burn())
 
     def _cooldown_dl(self, seconds: int = 5):
         """A few seconds where the *same* download can't be started again (double clicks).
@@ -2539,6 +2708,9 @@ class KutuWindow(QMainWindow):
             upd["title"] = Path(files[0]).stem.split(" [")[0]  # we never got the title from the preview
         if files and ctx["entry"].get("orig_title"):
             upd["title"] = Path(files[0]).stem  # the custom name as saved, " (2)" included
+        if self.job and self.job.runner.subs_missing:  # the video is fine, the subtitles didn't come
+            self.toasts.push(False, self.t("subs_missing_title"), self.t("subs_missing"), "", self.t("close"),
+                             lambda: None, ctx["page"], seconds=10)
         skipped = int(self.job.runner.warnings[0]) if self.job and self.job.runner.warnings else 0
         if skipped:
             upd["skipped"] = skipped

@@ -127,6 +127,7 @@ class Runner:
         self.warnings: list[str] = []
         self.last_code = 0
         self.resolution = ""  # what a video download really got; custom names carry no [1080p] tag
+        self.subs_missing = False  # subtitles were asked for but the site didn't send them
 
     def cancel(self):
         self.cancelled = True
@@ -543,8 +544,13 @@ def _codec_rank(f: dict) -> int:
     return 0
 
 
-def _best_audio(fmts: list, edit_friendly: bool) -> Optional[dict]:
+def _best_audio(fmts: list, edit_friendly: bool, lang: Optional[str] = None) -> Optional[dict]:
     auds = [f for f in fmts if f.get("vcodec") in (None, "none") and f.get("acodec") not in (None, "none")]
+    if lang:
+        auds = [f for f in auds if f.get("language") == lang] or auds
+    elif auds:  # the original language (what plays by default), not whichever dub happens to be biggest
+        top = max(f.get("language_preference") or -1 for f in auds)
+        auds = [f for f in auds if (f.get("language_preference") or -1) == top]
     if edit_friendly:
         auds = [f for f in auds if str(f.get("acodec")).startswith("mp4a")] or auds
     return max(auds, key=lambda f: f.get("abr") or f.get("tbr") or 0, default=None)
@@ -569,15 +575,21 @@ def summarize(info: dict, edit_friendly: bool = True) -> dict:
         "labels": {},      # short_side -> the name people know it by ('1080p' for a wide 1920x864)
         "audio_bytes": None,
         "audio_sizes": {},  # source size per codec that can be copied without re-encoding
+        "audio_tracks": [],  # other languages the audio comes in (dubs); empty when there's just one
+        "subs": [],          # subtitles you can get
     }
     if is_pl:
         return s
+    s["audio_tracks"] = audio_tracks(info)
+    s["subs"] = subtitle_options(info)
     fmts = info.get("formats") or []
     vids = [f for f in fmts if f.get("vcodec") not in (None, "none") and short_side(f.get("width"), f.get("height"))]
     audio = _best_audio(fmts, edit_friendly)
     a_size, a_approx = _fsize(audio, dur) if audio else (None, True)
     s["audio_bytes"] = a_size
     auds = [f for f in fmts if f.get("vcodec") in (None, "none") and f.get("acodec") not in (None, "none")]
+    if audio:  # sizes of the default (original) language
+        auds = [f for f in auds if f.get("language") == audio.get("language")] or auds
     for key, pref in (("m4a", "mp4a"), ("opus", "opus")):
         c = [f for f in auds if str(f.get("acodec")).startswith(pref)]
         if c:
@@ -597,6 +609,169 @@ def summarize(info: dict, edit_friendly: bool = True) -> dict:
         s["heights"].append((h, size, approx))
         s["labels"][h] = quality_label(f.get("width"), f.get("height"))
     return s
+
+
+AUDIO_KINDS = {"original": "original", "dubbed": "dubbed", "dubbed-auto": "ai"}
+
+
+def _audio_kind(f: dict) -> str:
+    """YouTube marks each audio track: original, dubbed (by people), dubbed-auto (AI), descriptive."""
+    m = re.search(r"acont(?:%3D|=)([a-z-]+)", f.get("url") or "")
+    if m:
+        return AUDIO_KINDS.get(m.group(1), m.group(1))
+    if "descriptive" in str(f.get("format_note")).lower():
+        return "descriptive"
+    return "original" if (f.get("language_preference") or -1) >= 10 else "dubbed"
+
+
+def audio_tracks(info: dict) -> list[dict]:
+    """The languages a video's audio comes in: original first, then dubs by people, then AI dubs.
+    Empty when there's only one (most videos)."""
+    tracks: dict[str, dict] = {}
+    for f in info.get("formats") or []:
+        lang = f.get("language")
+        if f.get("vcodec") not in (None, "none") or f.get("acodec") in (None, "none") or not lang:
+            continue
+        kind = _audio_kind(f)
+        if kind == "descriptive" or lang in tracks:
+            continue
+        name = str(f.get("format_note") or lang).split(",")[0]
+        name = re.sub(r"\s*\((default)\)|\s+original\b", "", name).strip() or lang
+        tracks[lang] = {"lang": lang, "name": name, "kind": kind}
+    if len(tracks) < 2:
+        return []
+    order = {"original": 0, "dubbed": 1, "ai": 2}
+    return sorted(tracks.values(), key=lambda x: (order.get(x["kind"], 1), x["name"].lower()))
+
+
+def subtitle_options(info: dict) -> list[dict]:
+    """Subtitles you can get: ones the channel uploaded, YouTube's auto-generated one (in the spoken
+    language), and YouTube's machine translations of it. key is what yt-dlp asks for."""
+    subs = {k: v for k, v in (info.get("subtitles") or {}).items() if v and k != "live_chat"}
+    auto = info.get("automatic_captions") or {}
+    out = [{"key": k, "lang": k, "kind": "uploaded", "name": (v[0].get("name") or k)} for k, v in subs.items()]
+    orig = next((k for k in auto if k.endswith("-orig")), None)
+    seen = set(subs)
+    if orig:
+        base = orig[:-len("-orig")]
+        out.append({"key": orig, "lang": base, "kind": "auto",
+                    "name": (auto[orig][0].get("name") or base).replace(" (Original)", "")})
+        seen.add(base)
+        for k, v in auto.items():
+            # "tr" is the auto-generated one translated; "tr-en" would be an uploaded one translated
+            if k.endswith("-orig") or k in seen or any(k.endswith("-" + u) for u in subs) or not v:
+                continue
+            out.append({"key": k, "lang": k, "kind": "translated", "name": v[0].get("name") or k})
+            seen.add(k)
+    else:  # no auto-generated track: YouTube can still translate the uploaded ones
+        for k, v in auto.items():
+            src = next((u for u in subs if k.endswith("-" + u)), None)
+            lang = k[:-len(src) - 1] if src else None
+            if not lang or lang in seen or not v:
+                continue
+            out.append({"key": k, "lang": lang, "kind": "translated", "name": (v[0].get("name") or lang).split(" from ")[0]})
+            seen.add(lang)
+    return out
+
+
+ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")  # YouTube pads lines with these
+SRT_TIME = re.compile(r"(\d+):(\d\d):(\d\d)[,.](\d{1,3})")
+
+
+def _srt_sec(text: str) -> Optional[float]:
+    m = SRT_TIME.search(text)
+    if not m:
+        return None
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) + int(m.group(4).ljust(3, "0")) / 1000
+
+
+def _srt_stamp(sec: float) -> str:
+    ms = max(0, round(sec * 1000))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def shift_srt(text: str, cut: Optional[tuple] = None, speed: float = 1.0, rolling: bool = False) -> str:
+    """Make subtitles match the clip: keep the lines inside the cut, start them at 0, follow the speed.
+    rolling: YouTube's auto captions scroll up, so two lines overlap on screen; each line then ends
+    where the next one starts. A line repeated right after itself is merged into one."""
+    start = (cut[0] or 0) if cut else 0
+    end = cut[1] if cut else None
+    cues: list[list] = []
+    for block in re.split(r"\n\s*\n", text.replace("\r\n", "\n").replace("\ufeff", "").strip()):
+        lines = block.split("\n")
+        i = next((j for j, line in enumerate(lines) if "-->" in line), None)
+        if i is None:
+            continue
+        a, _, z = lines[i].partition("-->")
+        t0, t1 = _srt_sec(a), _srt_sec(z)
+        body = [clean for line in lines[i + 1:] if (clean := ZERO_WIDTH.sub("", line).strip())]
+        if t0 is None or t1 is None or not body or t1 <= start or (end is not None and t0 >= end):
+            continue
+        cues.append([max(t0, start), min(t1, end) if end is not None else t1, body])
+    if rolling:
+        cues.sort(key=lambda c: c[0])
+        for c, nxt in zip(cues, cues[1:]):
+            c[1] = min(c[1], nxt[0])
+        cues = [c for c in cues if c[1] - c[0] >= 0.05]
+    merged: list[list] = []
+    for c in cues:
+        if merged and merged[-1][2] == c[2] and c[0] - merged[-1][1] < 0.5:
+            merged[-1][1] = max(merged[-1][1], c[1])
+        else:
+            merged.append(c)
+    return "".join(f"{n}\n{_srt_stamp((a - start) / speed)} --> {_srt_stamp((b - start) / speed)}\n"
+                   + "\n".join(body) + "\n\n" for n, (a, b, body) in enumerate(merged, 1))
+
+
+def _sub_args(sub: Optional[dict]) -> list[str]:
+    if not sub:
+        return []
+    return ["--write-subs" if sub["kind"] == "uploaded" else "--write-auto-subs",
+            "--sub-langs", re.escape(sub["key"]), "--sub-format", "srt/vtt/best", "--convert-subs", "srt"]
+
+
+def _fetch_subs(runner: Runner, tools: Tools, work: Path, url: str, info: Optional[dict], sub: Optional[dict]):
+    """Subtitles in their own quick step, before the video: if YouTube refuses them (it often answers
+    "too many requests" for translated ones), the video still downloads, just without them."""
+    if not sub:
+        return
+    runner.on_progress(None, "st_subs")
+    cmd = _ytdlp_base(tools, work) + ["--skip-download"] + _sub_args(sub) + _source_args(url, info, work)
+    for attempt in range(2):
+        tail = runner.run(cmd, check=False)
+        if any(work.glob("*.srt")) or attempt or "429" not in "\n".join(tail):
+            return
+        runner.on_log("YouTube asked to slow down; trying the subtitles once more in a few seconds.")
+        for _ in range(16):
+            time.sleep(0.25)
+            runner.check()
+
+
+def _take_subs(runner: Runner, work: Path, sub: Optional[dict], cut: Optional[tuple], speed: float) -> Optional[Path]:
+    """The downloaded subtitles, fitted to the cut and speed, or None (and a note) if the site sent none."""
+    if not sub:
+        return None
+    found = sorted(work.glob("*.srt"))
+    text = shift_srt(found[0].read_text(encoding="utf-8-sig", errors="replace"), cut, speed,
+                     rolling=sub["kind"] != "uploaded") if found else ""
+    for f in found:
+        f.unlink(missing_ok=True)
+    if not text:
+        runner.subs_missing = True
+        runner.on_log("No subtitles came back for that language, so the video was saved without them.")
+        return None
+    p = work / "kutu-subs.srt"
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def _burn_filter(srt: Path) -> str:
+    """FFmpeg reads a filter twice (the filter's own options, then the whole chain), and a path like
+    C:/Users/Mert's PC/... has characters that mean something in both. Escape for each, in that order."""
+    path = str(srt).replace("\\", "/")
+    for special in (r"[\\':]", r"[\\'\[\],;]"):
+        path = re.sub(special, lambda m: "\\" + m.group(0), path)
+    return "subtitles=" + path
 
 
 def audio_estimate(summary: dict, fmt: str) -> Optional[float]:
@@ -735,8 +910,10 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
                    max_height: Optional[int] = None, edit_friendly: bool = True,
                    speed: float = 1.0, fmt: str = "mp4", info: Optional[dict] = None,
                    items: Optional[list[int]] = None, cut: Optional[tuple] = None,
-                   fit_mb: Optional[float] = None, force: bool = False, name: Optional[str] = None) -> list[Path]:
+                   fit_mb: Optional[float] = None, force: bool = False, name: Optional[str] = None,
+                   audio_lang: Optional[str] = None, sub: Optional[dict] = None, burn: bool = False) -> list[Path]:
     """Highest available quality up to max_height (never lowered to get a codec).
+    audio_lang picks a dub; sub (from subtitle_options) is saved as an SRT next to the video, or burned in.
 
     Streams are merged into MKV in the work folder (MKV accepts every codec), then one FFmpeg
     pass produces the final container: copy when possible, H.264/AAC when edit-friendly
@@ -748,8 +925,11 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
         sort = [f"res:{max_height}" if max_height else "res"]
         if edit_friendly or fmt == "mov":
             sort += ["vcodec:h264", "acodec:aac"]
-        cmd = _ytdlp_base(tools, work) + ["-f", "bv*+ba/b", "-S", ",".join(sort),
-                                          "--merge-output-format", "mkv"]
+        if items:  # a dub or subtitle language is picked per video, not for a whole playlist
+            audio_lang, sub = None, None
+        pick = f"bv*+ba[language={audio_lang}]/bv*+ba/b" if audio_lang else "bv*+ba/b"
+        cmd = _ytdlp_base(tools, work) + ["-f", pick, "-S", ",".join(sort), "--merge-output-format", "mkv"]
+        _fetch_subs(runner, tools, work, url, info, sub)
         local_cut, local_speed = None, speed
         if items:
             cut = None  # one range for a whole playlist makes no sense
@@ -767,16 +947,19 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
                     runner.on_log("Downloading the whole video, then cutting it here (faster for this length).")
                 files = _run_ytdlp(runner, cmd + _source_args(url, info, work))
                 local_cut = cut
+        srt = _take_subs(runner, work, sub, cut, speed)  # timed to the finished clip
+        burn_srt = srt if burn else None
         out = []
         for f in files:
             if fit_mb and fmt in FIT_FORMATS and _fit_needed(tools, f, fit_mb, local_cut, local_speed):
                 # it'll be squeezed anyway: go straight from the download, one (two-pass) encode
                 f2 = f.with_name(f.stem + ".fit." + fmt)
-                fit_media(runner, tools, f, f2, fmt, fit_mb, local_cut, local_speed, force)
+                fit_media(runner, tools, f, f2, fmt, fit_mb, local_cut, local_speed, force, burn_srt)
                 f.unlink(missing_ok=True)
                 squeezed = True
-            else:
-                f2 = _finish_video(runner, tools, f, edit_friendly or fmt == "mov", local_speed, fmt, local_cut)
+            else:  # (a squeeze after this starts from the finished video, subtitles already in it)
+                f2 = _finish_video(runner, tools, f, edit_friendly or fmt == "mov", local_speed, fmt, local_cut,
+                                   burn_srt)
                 f2, squeezed = fit_finished(runner, tools, f2, fmt, fit_mb, force)
             p = probe(tools, f2)
             tags = [quality_label(p["w"], p["h"]), cut_tag(cut), speed_tag(speed),
@@ -787,6 +970,8 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
             else:
                 dest = unique_path(fit_path(outdir, f.stem, tags, fmt))
             shutil.move(str(f2), dest)
+            if srt and not burn:  # same name as the video, so editors and players pair them up
+                shutil.move(str(srt), unique_path(dest.with_suffix(".srt")))
             out.append(dest)
         return out
     finally:
@@ -805,9 +990,10 @@ def _cut_input(cut: Optional[tuple], length: Optional[float]) -> tuple[list[str]
 
 
 def _finish_video(runner: Runner, tools: Tools, path: Path, edit_friendly: bool, speed: float, fmt: str,
-                  cut: Optional[tuple] = None) -> Path:
+                  cut: Optional[tuple] = None, burn: Optional[Path] = None) -> Path:
     info = probe(tools, path)
-    need_v = info["v"] is not None and ((edit_friendly and info["v"] != "h264") or speed != 1.0 or bool(cut))
+    need_v = info["v"] is not None and ((edit_friendly and info["v"] != "h264") or speed != 1.0 or bool(cut)
+                                        or bool(burn))
     need_a = info["a"] is not None and ((edit_friendly and info["a"] not in ("aac", "mp3")) or speed != 1.0
                                         or bool(cut))
     if fmt in ("mp4", "mov") and info["a"] not in (None, "aac", "mp3", "opus", "alac"):
@@ -825,6 +1011,8 @@ def _finish_video(runner: Runner, tools: Tools, path: Path, edit_friendly: bool,
                 vf = ["scale=trunc(iw/2)*2:trunc(ih/2)*2"]
                 if speed != 1.0:
                     vf.insert(0, f"setpts=PTS/{speed:g}")
+                if burn:  # last, so the text is drawn at the final size and timing
+                    vf.append(_burn_filter(burn))
                 args += ["-vf", ",".join(vf)] + vcodec
             else:
                 args += ["-c:v", "copy"]
@@ -860,13 +1048,16 @@ def _cut_length(cut: Optional[tuple], info: Optional[dict]) -> Optional[float]:
 def download_audio(runner: Runner, tools: Tools, url: str, outdir: Path, speed: float = 1.0,
                    fmt: str = "mp3", info: Optional[dict] = None, items: Optional[list[int]] = None,
                    cut: Optional[tuple] = None, fit_mb: Optional[float] = None, force: bool = False,
-                   name: Optional[str] = None) -> list[Path]:
+                   name: Optional[str] = None, audio_lang: Optional[str] = None) -> list[Path]:
     outdir.mkdir(parents=True, exist_ok=True)
     if not tools.ffmpeg:
         raise KutuError("err_no_ffmpeg")
     work = new_work_dir()
     try:
         sel = {"m4a": "ba[acodec^=mp4a]/ba/b", "opus": "ba[acodec=opus]/ba/b"}.get(fmt, "ba/b")
+        if audio_lang and not items:  # the dub you picked; the default track if it's gone
+            want = [c.replace("ba", f"ba[language={audio_lang}]", 1) for c in sel.split("/") if c.startswith("ba")]
+            sel = "/".join(want + [sel])
         base = _ytdlp_base(tools, work) + ["-f", sel]
         extract = ["-x", "--audio-format", fmt, "--audio-quality", "0"]
         local_cut, local_speed = None, speed
@@ -992,7 +1183,8 @@ def plan_fit(length: Optional[float], mb: float, video: bool, short: Optional[in
 
 
 def fit_media(runner: Runner, tools: Tools, src: Path, dest: Path, fmt: str, mb: float,
-              cut: Optional[tuple] = None, speed: float = 1.0, force: bool = False) -> dict:
+              cut: Optional[tuple] = None, speed: float = 1.0, force: bool = False,
+              burn: Optional[Path] = None) -> dict:
     """Encode src into dest so it lands under mb megabytes. Video: two-pass x264 (the reliable way to hit
     a size); the processor does it, graphics-card encoders can't aim this precisely."""
     info = probe(tools, src)
@@ -1040,6 +1232,8 @@ def fit_media(runner: Runner, tools: Tools, src: Path, dest: Path, fmt: str, mb:
             if plan["fps"]:
                 vf.append(f"fps={plan['fps']}")
             vf.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
+            if burn:
+                vf.append(_burn_filter(burn))
             log = str(dest.parent / "fit2pass")
             x264 = ["-c:v", "libx264", "-preset", "medium", "-b:v", f"{v}k", "-pix_fmt", "yuv420p",
                     "-passlogfile", log, "-vf", ",".join(vf)]

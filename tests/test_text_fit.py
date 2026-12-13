@@ -128,6 +128,24 @@ def states(w, pump, server, media, tmp_path):
     w._update_dl_button()
     pump(0.3)
     yield "download page, preview"
+    # a dub and subtitles, with some of the longest language names YouTube offers
+    w.summary["audio_tracks"] = [{"lang": "en", "name": "English", "kind": "original"},
+                                 {"lang": "pt-BR", "name": "Portuguese (BR)", "kind": "ai"}]
+    w.summary["subs"] = [{"key": "en", "lang": "en", "kind": "uploaded", "name": "English"},
+                         {"key": "en-orig", "lang": "en", "kind": "auto", "name": "English"}] + [
+        {"key": c, "lang": c, "kind": "translated", "name": c} for c in ("ku", "ht", "haw", "vi", "ckb")]
+    w._fill_av()
+    pump()
+    yield "download page, audio and subtitles link"
+    w.av_link.click()
+    w.dl_audio.setCurrentIndex(1)
+    w.dl_subs.setCurrentIndex(w.dl_subs.count() - 1)  # the last translated one
+    pump()
+    yield "download page, audio and subtitles"
+    w.dl_burn.setChecked(True)
+    pump()
+    yield "download page, subtitles burned in"
+    w.av_close.click()
     w.cut_link.click()
     w.dl_cut_from.setText("1:05")
     pump()

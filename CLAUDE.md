@@ -105,13 +105,14 @@ same on the site and in the README (he wrote the final text; change it only when
 Built for 2.0.0 so far (on `main`, not released): grey "Not installed" on the setup page; custom file
 names (field under the preview card, final name shown under it, history keeps original title and link);
 quality names like YouTube's (a wide 1920x864 is "1080p", shrinking fits the 16:9 frame of that quality);
-"Try again" under a failed preview; FAQ entry on "1080p Premium" (needs a Premium sign-in, so never).
+"Try again" under a failed preview; FAQ entry on "1080p Premium" (needs a Premium sign-in, so never);
+"Audio and subtitles" link on the Download page (only when the video has a choice): dubs (original first,
+AI dubs labelled, works for audio too), subtitles (uploaded, auto-generated, auto-translated; your Windows
+and Kutu languages first) saved as an SRT with the video's name or burned in. Subtitles are fetched in their
+own step, so a refusal never costs the video (a toast says so). Auto-translated ones work (he burned in
+Turkish on a Kurzgesagt video); YouTube only refuses them ("429") after many requests in a row.
 
 1. 2.0.0, built one feature at a time (he agreed it's big enough for 2.0):
-   - Subtitles: language list from the preview info (no extra request); uploaded subtitles first,
-     auto-generated and auto-translated clearly labelled; SRT next to the video; burn-in optional (re-encode).
-   - Audio dubs: pick from the video's audio languages; original is the default; AI auto-dubs labelled.
-     Also fix the preview's size estimate, which can use a dubbed track's size (`_best_audio` ignores language).
    - Channel links on the Download page (preferred over a 4th page): avatar/banner/name with save buttons,
      newest videos in batches with thumbnails, tick to download, save any thumbnail. "Save thumbnail" on a
      single video's preview card too.

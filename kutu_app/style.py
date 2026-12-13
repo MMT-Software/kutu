@@ -99,6 +99,9 @@ QComboBox QAbstractItemView {{
     background: {RAISED_HI}; border: 1px solid {LINE}; border-radius: 10px; padding: 4px; outline: none;
     selection-background-color: rgba(255,255,255,0.08); selection-color: {TEXT};
 }}
+#avCombo {{ combobox-popup: 0; }}
+#avCombo QAbstractItemView::item {{ min-height: 26px; padding: 0 8px; border-radius: 6px; }}
+#avCombo QAbstractItemView::item:selected {{ background: rgba(255,255,255,0.08); color: {TEXT}; }}
 
 QCheckBox {{ spacing: 9px; }}
 QCheckBox::indicator {{ width: 17px; height: 17px; border-radius: 5px; border: 1px solid {FAINT}; background: transparent; }}

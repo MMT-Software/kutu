@@ -32,6 +32,7 @@ Paste a link and Kutu shows the title, the thumbnail, the length and the size of
 - **Audio** as MP3, M4A, WAV, FLAC or Opus.
 - **Playlists**: tick the videos you want and get them in one go.
 - **Your own file names**: type a name like `Intro_Swoosh` and the file gets exactly that name, instead of a long video title. Kutu still remembers the original title and link in your history.
+- **Audio and subtitles**: when a video has dubs or subtitles, pick the language you need. Subtitles are saved as an SRT file next to the video, or burned into the picture. AI dubs and auto-generated subtitles are labelled.
 - **Edit-friendly by default.** Videos come out as H.264 with AAC audio, so they open in Premiere, CapCut, DaVinci Resolve and Vegas. YouTube only sends 1440p and 4K as VP9 or AV1, so Kutu converts those to H.264 at the same resolution instead of quietly giving you 1080p.
 
 ### Download only the part you need
