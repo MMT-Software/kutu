@@ -201,3 +201,71 @@ def test_check_cut_errors(cut, key):
     with pytest.raises(engine.KutuError) as e:
         engine.check_cut(cut, 60)
     assert e.value.key == key
+
+
+# ---------------------------------------------------------------- custom file names
+@pytest.mark.parametrize("typed, want", [("Intro_Swoosh", "Intro_Swoosh"), ("Intro_Swoosh.mp3", "Intro_Swoosh"),
+                                         ("clip.MP4", "clip"), (" Walter_White_Phone ", "Walter_White_Phone"),
+                                         ("v1.2 final", "v1.2 final"), ("", "")])
+def test_custom_stem(typed, want):
+    assert engine.custom_stem(typed) == want
+
+
+def test_custom_dest_is_windows_safe_and_never_overwrites(tmp_path):
+    assert engine.custom_dest(tmp_path, 'Intro: "best"?', "mp4").name == "Intro best.mp4"
+    assert engine.custom_dest(tmp_path, "CON", "mp3").name == "_CON.mp3"
+    (tmp_path / "Outro_Music.mp3").write_bytes(b"x")
+    assert engine.custom_dest(tmp_path, "Outro_Music.mp3", "mp3").name == "Outro_Music (2).mp3"
+
+
+def test_download_with_custom_name(run, tools, server, tmp_path):
+    def go(r):
+        r.resolution = ""
+        files = engine.download_video(r, tools, f"{server}/clip_b.mp4", tmp_path, name="Intro_Particles")
+        return files, r.resolution
+    (f, res), _ = run(go)
+    assert f[0].name == "Intro_Particles.mp4" and res == "360p"
+    a, _ = run(lambda r: engine.download_audio(r, tools, f"{server}/clip_b.mp4", tmp_path / "a", fmt="mp3",
+                                               name="Minecraft_Hit_Sound.wav"))
+    assert a[0].name == "Minecraft_Hit_Sound.mp3"
+
+
+# ---------------------------------------------------------------- quality names
+@pytest.mark.parametrize("w, h, want", [
+    (1920, 1080, "1080p"), (1280, 720, "720p"), (3840, 2160, "4K"), (7680, 4320, "8K"),
+    (1920, 864, "1080p"), (1280, 576, "720p"), (854, 384, "480p"), (1920, 800, "1080p"),  # wider than 16:9
+    (1080, 1920, "1080p"), (720, 1280, "720p"),  # vertical Shorts and TikToks
+    (1440, 1080, "1080p"), (1080, 1080, "1080p"),  # 4:3 and square
+    (3840, 1600, "4K"), (641, 361, "360p"),  # ultra-wide 4K, and an odd size near a standard one
+    (1000, 1000, "1000p"),  # far from every standard: the real height
+])
+def test_quality_label_matches_youtube(w, h, want):
+    """YouTube calls a 1920x864 video 1080p; Kutu once said 864p, which confused people comparing the two."""
+    assert engine.quality_label(w, h) == want
+
+
+def test_summary_names_wide_qualities_like_youtube():
+    fmts = [{"format_id": str(i), "width": w, "height": h, "vcodec": "avc1.64", "acodec": "none", "tbr": 1000}
+            for i, (w, h) in enumerate([(1920, 864), (1280, 576), (854, 384)])]
+    fmts.append({"format_id": "a", "vcodec": "none", "acodec": "mp4a.40.2", "abr": 128})
+    s = engine.summarize({"title": "Wide", "duration": 60, "formats": fmts})
+    assert [h for h, _, _ in s["heights"]] == [864, 576, 384], "what gets downloaded doesn't change"
+    assert [s["labels"][h] for h, _, _ in s["heights"]] == ["1080p", "720p", "480p"]
+
+
+def test_shrinking_a_wide_video_keeps_youtubes_quality_names(run, tools, tmp_path):
+    """'≈ 480p' on the button means what YouTube means: a wide 1920x864 video fits inside 854x480."""
+    import subprocess
+    src = tmp_path / "wide.mp4"
+    subprocess.run([tools.ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x864:rate=25",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "10", "-c:v", "libx264",
+                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(src)], check=True)
+    assert engine.quality_label(1920, 864) == "1080p"
+    f, _ = run(lambda r: engine.convert_file(r, tools, src, "mp4", tmp_path / "out", 1.0, None, 2))
+    p = engine.probe(tools, f[0])
+    label = engine.quality_label(p["w"], p["h"])
+    tier = int(label[:-1])
+    assert tier < 1080, "2 MB for 10 s needs a lower quality"
+    assert p["w"] == round(tier * 16 / 9 / 2) * 2, "the width fills that quality's 16:9 frame (1280 for 720p)"
+    assert abs(p["w"] / p["h"] - 1920 / 864) < 0.02, "and the picture keeps its shape"
+    assert f[0].stat().st_size <= engine.fit_limit(2)

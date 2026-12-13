@@ -31,6 +31,7 @@ Paste a link and Kutu shows the title, the thumbnail, the length and the size of
 - **Video** as MP4, MKV or MOV, up to the best quality the site offers, 4K included.
 - **Audio** as MP3, M4A, WAV, FLAC or Opus.
 - **Playlists**: tick the videos you want and get them in one go.
+- **Your own file names**: type a name like `Intro_Swoosh` and the file gets exactly that name, instead of a long video title. Kutu still remembers the original title and link in your history.
 - **Edit-friendly by default.** Videos come out as H.264 with AAC audio, so they open in Premiere, CapCut, DaVinci Resolve and Vegas. YouTube only sends 1440p and 4K as VP9 or AV1, so Kutu converts those to H.264 at the same resolution instead of quietly giving you 1080p.
 
 ### Download only the part you need
@@ -120,6 +121,9 @@ YouTube limits how many requests one internet connection can make in a short tim
 
 **Can I download private, members-only or age-restricted videos?**
 No. Kutu never asks you to sign in to any site, so it only sees what anyone without an account can see. Age-restricted videos need a signed-in account too, so they don't work for the same reason. This is on purpose: downloading through your own account can get it flagged, and you might never find out why.
+
+**Can Kutu download YouTube's "1080p Premium" quality?**
+No. YouTube only gives that version to people signed in with a Premium account, and Kutu never signs in to anything. That isn't a big loss, because Premium 1080p has the same resolution as normal 1080p, just with a higher bitrate. You'd mostly notice the difference in dark or fast-moving scenes. Kutu downloads the normal 1080p, which is the best version you can get without signing in.
 
 **Where do my files go?**
 To `Downloads\Kutu`, sorted into Videos, Audio and Images folders. You can change that in Settings.

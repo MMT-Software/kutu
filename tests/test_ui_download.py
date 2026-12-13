@@ -190,3 +190,83 @@ def test_playlist_picker(window, pump, server):
     assert pump(20, lambda: w.info is not None)
     pump(0.3)
     assert w.picker.isVisible()
+
+
+# ---------------------------------------------------------------- custom file names
+def test_custom_name_field_shows_for_single_videos_only(dl, pump, window, server):
+    w = dl("clip_b.mp4")
+    assert w.name_box.isVisible() and not w.dl_name.text()
+    assert w.dl_name.placeholderText() == w.summary["title"], "the original title shows greyed out inside"
+    assert w.dl_name_hint.isHidden(), "nothing to explain until a name is typed"
+    w.url.setText(f"{server}/pl.html")
+    assert pump(20, lambda: w.info is not None and w.summary and w.summary["playlist"])
+    pump(0.3)
+    assert w.name_box.isHidden(), "playlists keep their original names"
+
+
+def test_custom_name_hint_and_download(dl, pump, idle):
+    w = dl("clip_b.mp4")
+    w.dl_name.setText("Intro_Swoosh.mp4")  # an extension typed by habit isn't doubled
+    pump()
+    assert w.dl_name_hint.isVisible() and "Intro_Swoosh.mp4" in w.dl_name_hint.text()
+    assert "Intro_Swoosh.mp4.mp4" not in w.dl_name_hint.text()
+    w.dl_btn.click()
+    idle(w)
+    e = w.history.entries[0]
+    assert Path(e["files"][0]).name == "Intro_Swoosh.mp4", "exactly the typed name, no [360p] tag"
+    assert e["title"] == "Intro_Swoosh" and e["orig_title"] == w.summary["title"]
+    assert e["quality"] == "360p", "the history still knows the real resolution"
+    # the same name again: the hint says it'll get (2) before anything is overwritten
+    w._dl_cooldown = False
+    w._update_dl_button()
+    assert "Intro_Swoosh (2).mp4" in w.dl_name_hint.text()
+    w.dl_btn.click()
+    idle(w)
+    assert Path(w.history.entries[0]["files"][0]).name == "Intro_Swoosh (2).mp4"
+    assert w.history.entries[0]["title"] == "Intro_Swoosh (2)"
+
+
+def test_custom_name_is_forgotten_for_the_next_link(dl, pump, window, server):
+    w = dl("clip_b.mp4")
+    w.dl_name.setText("Outro_Music")
+    pump()
+    w.url.setText(f"{server}/odd_size.mp4")
+    assert pump(15, lambda: w.info is not None and w.info_url.endswith("odd_size.mp4"))
+    pump(0.3)
+    assert w.dl_name.text() == "" and w.dl_name_hint.isHidden()
+
+
+def test_history_row_keeps_original_title_and_link(window, pump):
+    from kutu_app.widgets import HistoryRow
+    e = window.history.add(kind="audio", title="Intro_Swoosh", orig_title="TOP 10 BEST SWOOSH EFFECTS",
+                           source="https://example.com/v", quality="", speed=1.0, format="mp3")
+    row = HistoryRow(e, window.t, None)
+    from kutu_app.widgets import ElidedLabel
+    labels = {l.objectName(): l for l in row.findChildren(ElidedLabel)}
+    assert labels["htitle"].text() == "Intro_Swoosh"
+    assert labels["horig"].text() == "Original: TOP 10 BEST SWOOSH EFFECTS", "its own line, never cut off"
+    assert "https://example.com/v" in labels["htitle"].toolTip()
+
+
+def test_try_again_after_a_failed_preview(window, pump, server, monkeypatch):
+    """The link failed (say, before turning on a VPN): Try again fetches it again, no re-pasting needed."""
+    real, calls = engine.fetch_info, []
+
+    def flaky(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise engine.KutuError("err_unavailable", "This video is not available in your country")
+        return real(*a, **k)
+    monkeypatch.setattr(engine, "fetch_info", flaky)
+    w = window
+    w.open_download("video")
+    pump()
+    w.url.setText(f"{server}/clip_b.mp4")
+    assert pump(15, lambda: w.pv_retry.isVisible()), "a failed preview offers to try again"
+    assert not w.pv_retry.icon().isNull(), "with the circular arrow icon"
+    assert w.info is None
+    w.pv_retry.click()
+    assert pump(15, lambda: w.info is not None), "the second try works"
+    pump(0.3)
+    assert len(calls) == 2 and w.pv_retry.isHidden() and w.url.text().endswith("clip_b.mp4")
+    assert w.dl_btn.isEnabled()

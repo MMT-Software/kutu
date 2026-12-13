@@ -200,6 +200,7 @@ QMenu#langMenu::indicator {{ width: 14px; height: 14px; left: 10px; }}
 QMenu::separator {{ height: 1px; background: rgba(255,255,255,0.08); margin: 5px 6px; }}
 #htitle {{ font-weight: 600; }}
 #hstatus {{ color: {MUTED}; font-size: 8.5pt; }}
+#horig {{ color: {SUBTLE}; font-size: 8.5pt; }}  /* "Original: …" under a custom-named download */
 #hstatus[error="true"] {{ color: {RED}; }}
 #state {{ color: {MUTED}; font-weight: 600; }}  /* "Not installed": calm grey, nothing has gone wrong yet */
 #state[ok="true"] {{ color: {GREEN}; }}

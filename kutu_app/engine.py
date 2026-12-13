@@ -126,6 +126,7 @@ class Runner:
         self.cancelled = False
         self.warnings: list[str] = []
         self.last_code = 0
+        self.resolution = ""  # what a video download really got; custom names carry no [1080p] tag
 
     def cancel(self):
         self.cancelled = True
@@ -222,10 +223,44 @@ def fit_path(folder: Path, title: str, tags: list[str], ext: str) -> Path:
     return folder / f"{safe_name(title, limit)}{suffix}"
 
 
+def custom_stem(name: Optional[str]) -> str:
+    """What someone typed as a file name, without an extension they added themselves
+    ('Intro_Swoosh.mp3' -> 'Intro_Swoosh'). Kutu adds the right one for the format."""
+    s = (name or "").strip()
+    known = IMAGE_EXT | AUDIO_EXT | VIDEO_EXT | {".gif"}
+    while Path(s).suffix.lower() in known and Path(s).stem:
+        s = Path(s).stem.strip()
+    return s
+
+
+def custom_dest(outdir: Path, name: str, fmt: str) -> Path:
+    """Where a download with a custom name lands: exactly that name (no [1080p] tags), cleaned for
+    Windows, short enough for the path limit, and never on top of an existing file (' (2)')."""
+    return unique_path(fit_path(outdir, custom_stem(name), [], fmt))
+
+
 def res_label(h: Optional[int]) -> str:
     if not h:
         return ""
     return "8K" if h >= 4320 else ("4K" if h >= 2160 else f"{h}p")
+
+
+QUALITY_TIERS = [144, 240, 360, 480, 720, 1080, 1440, 2160, 4320]
+
+
+def quality_label(w: Optional[int], h: Optional[int]) -> str:
+    """The quality name YouTube and every editor use, not the raw pixel height. A wide 1920x864 video is
+    '1080p' there (by its width class), a vertical 1080x1920 Short is '1080p', a 4:3 1440x1080 is '1080p'.
+    Sizes close to a standard one snap to it; anything far from every standard keeps its real height."""
+    s = short_side(w, h)
+    if not s:
+        return ""
+    eff = max(s, round(max(w or 0, h or 0) * 9 / 16))
+    for tier in QUALITY_TIERS:
+        if abs(eff - tier) <= tier * 0.05:
+            eff = tier
+            break
+    return res_label(eff)
 
 
 def name_tags(path) -> list[str]:
@@ -531,6 +566,7 @@ def summarize(info: dict, edit_friendly: bool = True) -> dict:
                     for i, e in enumerate(info.get("entries") or []) if isinstance(e, dict)] if is_pl else [],
         "thumb": pick_thumb(info),
         "heights": [],     # [(short_side, bytes|None, approx)]
+        "labels": {},      # short_side -> the name people know it by ('1080p' for a wide 1920x864)
         "audio_bytes": None,
         "audio_sizes": {},  # source size per codec that can be copied without re-encoding
     }
@@ -559,6 +595,7 @@ def summarize(info: dict, edit_friendly: bool = True) -> dict:
             size = size + a_size if (size and a_size) else None
             approx = approx or a_approx
         s["heights"].append((h, size, approx))
+        s["labels"][h] = quality_label(f.get("width"), f.get("height"))
     return s
 
 
@@ -698,7 +735,7 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
                    max_height: Optional[int] = None, edit_friendly: bool = True,
                    speed: float = 1.0, fmt: str = "mp4", info: Optional[dict] = None,
                    items: Optional[list[int]] = None, cut: Optional[tuple] = None,
-                   fit_mb: Optional[float] = None, force: bool = False) -> list[Path]:
+                   fit_mb: Optional[float] = None, force: bool = False, name: Optional[str] = None) -> list[Path]:
     """Highest available quality up to max_height (never lowered to get a codec).
 
     Streams are merged into MKV in the work folder (MKV accepts every codec), then one FFmpeg
@@ -742,9 +779,13 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
                 f2 = _finish_video(runner, tools, f, edit_friendly or fmt == "mov", local_speed, fmt, local_cut)
                 f2, squeezed = fit_finished(runner, tools, f2, fmt, fit_mb, force)
             p = probe(tools, f2)
-            tags = [res_label(short_side(p["w"], p["h"])), cut_tag(cut), speed_tag(speed),
+            tags = [quality_label(p["w"], p["h"]), cut_tag(cut), speed_tag(speed),
                     f"{fit_mb:g}MB" if squeezed else ""]
-            dest = unique_path(fit_path(outdir, f.stem, tags, fmt))
+            runner.resolution = tags[0]
+            if name and custom_stem(name) and not items:
+                dest = custom_dest(outdir, name, fmt)
+            else:
+                dest = unique_path(fit_path(outdir, f.stem, tags, fmt))
             shutil.move(str(f2), dest)
             out.append(dest)
         return out
@@ -818,7 +859,8 @@ def _cut_length(cut: Optional[tuple], info: Optional[dict]) -> Optional[float]:
 
 def download_audio(runner: Runner, tools: Tools, url: str, outdir: Path, speed: float = 1.0,
                    fmt: str = "mp3", info: Optional[dict] = None, items: Optional[list[int]] = None,
-                   cut: Optional[tuple] = None, fit_mb: Optional[float] = None, force: bool = False) -> list[Path]:
+                   cut: Optional[tuple] = None, fit_mb: Optional[float] = None, force: bool = False,
+                   name: Optional[str] = None) -> list[Path]:
     outdir.mkdir(parents=True, exist_ok=True)
     if not tools.ffmpeg:
         raise KutuError("err_no_ffmpeg")
@@ -853,7 +895,10 @@ def download_audio(runner: Runner, tools: Tools, url: str, outdir: Path, speed: 
                 f, squeezed = fit_finished(runner, tools, f, fmt, fit_mb, force)
             stem = f.stem[:-4] if f.stem.endswith(".fit") else f.stem
             tags = [cut_tag(cut), speed_tag(speed), f"{fit_mb:g}MB" if squeezed else ""]
-            dest = unique_path(fit_path(outdir, stem, tags, fmt))
+            if name and custom_stem(name) and not items:
+                dest = custom_dest(outdir, name, fmt)
+            else:
+                dest = unique_path(fit_path(outdir, stem, tags, fmt))
             shutil.move(str(f), dest)
             out.append(dest)
         return out
@@ -986,8 +1031,12 @@ def fit_media(runner: Runner, tools: Tools, src: Path, dest: Path, fmt: str, mb:
             if speed != 1.0:
                 vf.append(f"setpts=PTS/{speed:g}")
             if plan["h"]:
+                # fit inside that quality's 16:9 frame (1280x720 for 720p, turned for vertical video), the
+                # way YouTube names qualities: a wide 1920x864 becomes 1280x576, which YouTube calls 720p
                 hh = plan["h"]
-                vf.append(f"scale='if(gt(iw,ih),-2,{hh})':'if(gt(iw,ih),{hh},-2)'")
+                ww = round(hh * 16 / 9 / 2) * 2
+                vf.append(f"scale='if(gt(iw,ih),{ww},{hh})':'if(gt(iw,ih),{hh},{ww})'"
+                          ":force_original_aspect_ratio=decrease")
             if plan["fps"]:
                 vf.append(f"fps={plan['fps']}")
             vf.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")

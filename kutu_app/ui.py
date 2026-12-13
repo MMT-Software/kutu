@@ -512,6 +512,14 @@ class KutuWindow(QMainWindow):
         pt.addWidget(self.pv_title)
         pt.addWidget(self.pv_sub)
         pt.addWidget(self.pv_state)
+        # the link didn't work (no VPN yet, a hiccup): try it again without pasting it again
+        self.pv_retry = QPushButton()
+        self.pv_retry.setObjectName("link")
+        self.pv_retry.setCursor(Qt.PointingHandCursor)
+        self.pv_retry.setIcon(QIcon(asset("retry.svg")))
+        self.pv_retry.clicked.connect(self.retry_info)
+        self.pv_retry.hide()
+        pt.addWidget(self.pv_retry, 0, Qt.AlignLeft)
         pt.addStretch(1)
         ph.addLayout(pt, 1)
         self.pv_clear = QPushButton("✕")
@@ -528,6 +536,26 @@ class KutuWindow(QMainWindow):
         self.picker.changed.connect(self._update_dl_button)
         self.picker.hide()
         card.lay.addWidget(self.picker)
+
+        # Custom file name, for single videos: empty means the original title (shown greyed out inside).
+        # Under it, the exact name the file will get, so nothing about it is a surprise.
+        self.name_label = muted()
+        self.dl_name = QLineEdit()
+        self.dl_name.setObjectName("nameField")
+        self.dl_name.setClearButtonEnabled(True)
+        self.dl_name.textChanged.connect(lambda _t: self._update_dl_button())
+        self.dl_name.returnPressed.connect(self.start_download)
+        self.dl_name_hint = muted()
+        self.dl_name_hint.setObjectName("tiny")
+        self.dl_name_hint.setWordWrap(True)
+        self.dl_name_hint.hide()
+        self.name_box = QWidget()
+        nl = field(self.name_label, self.dl_name)
+        nl.setContentsMargins(0, 0, 0, 0)
+        nl.addWidget(self.dl_name_hint)
+        self.name_box.setLayout(nl)
+        self.name_box.hide()
+        card.lay.addWidget(self.name_box)
 
         opts = QHBoxLayout()
         opts.setSpacing(8)
@@ -1044,10 +1072,12 @@ class KutuWindow(QMainWindow):
         self.f_label.setText(t("format").upper())
         self.s_label.setText(t("speed").upper())
         self.fit_label.setText(t("fit_field").upper())
+        self.name_label.setText(t("name_field").upper())
         self.dl_force.setText(t("fit_force_dl"))
         self.dl_fit.retranslate(t)
         self.edit_friendly.setText(t("edit_friendly"))
         self.cut_link.setText(" " + t("cut_link"))
+        self.pv_retry.setText(" " + t("setup_retry"))  # a space after the icon, like the ✂ link
         self.dl_cut_from_label.setText(t("cut_dl_from"))
         self.dl_cut_to_label.setText(t("cut_to"))
         self.dl_cut_from.setPlaceholderText("0:00")
@@ -1103,8 +1133,9 @@ class KutuWindow(QMainWindow):
         speak(self.logo, "Kutu", t("home"))
         speak(self.lang_btn, f"{t('lang_switch')}: {META.get(self.t.lang, {}).get('name', self.t.lang)}")
         speak(self.url, t("url_ph"))
-        for b in self.url.findChildren(QToolButton):  # the little ✕ Qt puts inside the field
-            speak(b, t("clear"))
+        speak(self.dl_name, t("name_field"))
+        for b in self.url.findChildren(QToolButton) + self.dl_name.findChildren(QToolButton):
+            speak(b, t("clear"))  # the little ✕ Qt puts inside the field
         speak(self.pv_clear, t("clear"))
         speak(self.dl_cut_from, t("cut_dl_from"), t("cut_tip"))
         speak(self.dl_cut_to, t("cut_dl_from") + " … " + t("cut_to"), t("cut_tip"))
@@ -1262,6 +1293,7 @@ class KutuWindow(QMainWindow):
             self.info, self.info_url, self.summary, self.thumb_bytes = None, "", None, None
             self.preview.hide()
             self.picker.hide()
+            self._reset_name()
             self._fill_formats()
             self._fill_quality()
             return
@@ -1276,6 +1308,7 @@ class KutuWindow(QMainWindow):
         self.info, self.info_url, self.summary, self.thumb_bytes = None, url, None, None
         if self.cut_row.isVisible():  # a range typed for the previous video doesn't belong to this one
             self._set_dl_cut(False)
+        self._reset_name()  # so does a name typed for it
         self.preview.show()
         self.pv_thumb.clear()
         self.pv_title.setText(short_url(url, 70))
@@ -1299,7 +1332,13 @@ class KutuWindow(QMainWindow):
             except OSError:
                 pass
 
+    def retry_info(self):
+        """Fetch the same link again (after connecting a VPN, or when the site had a hiccup)."""
+        self.info_url = ""
+        self._fetch_info()
+
     def _pv_state(self, key: str, error: bool = False):
+        self.pv_retry.setVisible(error)  # only a failed preview offers to try again
         self.pv_state.setProperty("key", key)
         self.pv_state.setProperty("error", error)
         self.pv_state.setText(self.t(key) if key else "")
@@ -1327,6 +1366,8 @@ class KutuWindow(QMainWindow):
             self.picker.hide()
         self.pv_sub.setText("  ·  ".join(x for x in sub if x))
         self._pv_state("")
+        self.dl_name.setPlaceholderText(s["title"])
+        self.name_box.setVisible(not s["playlist"])  # playlists keep their original names
         if s["playlist"] and self.cut_row.isVisible():
             self._set_dl_cut(False)
         self.cut_link.setVisible(not self.cut_row.isVisible() and self._dl_cut_allowed())
@@ -1364,6 +1405,7 @@ class KutuWindow(QMainWindow):
             return
         key = e.key if isinstance(e, KutuError) else "err_generic"
         self._pv_state(key, error=True)
+        self._reset_name()
         self._start_when_ready = ""
         detail = (getattr(e, "detail", "") or str(e)).strip()
         if not (self.job and self.job_ctx.get("panel") is self.dl_status):  # never over a running job's log
@@ -1434,7 +1476,7 @@ class KutuWindow(QMainWindow):
         heights = (self.summary or {}).get("heights") or []
         if heights:
             for h, size, approx in heights:
-                label = engine.res_label(h)
+                label = self._q_label(h)
                 if size:
                     label += f"  ·  {'≈ ' if approx else ''}{engine.fmt_size(size)}"
                 self.quality.addItem(label, h)
@@ -1450,6 +1492,10 @@ class KutuWindow(QMainWindow):
         self.quality.setCurrentIndex(max(0, idx))
         self.quality.blockSignals(False)
         self._update_dl_button()
+
+    def _q_label(self, h: int) -> str:
+        """'1080p' for a quality in the list (YouTube's name for it, not the raw pixel height)."""
+        return ((self.summary or {}).get("labels") or {}).get(h) or engine.res_label(h)
 
     def _on_quality_picked(self, i: int):
         h = self.quality.itemData(i) or 0
@@ -1499,10 +1545,35 @@ class KutuWindow(QMainWindow):
                 return size
         return None
 
+    def _reset_name(self):
+        self.dl_name.clear()
+        self.dl_name.setPlaceholderText("")
+        self.name_box.hide()
+
+    def _custom_name(self) -> str:
+        """The custom file name, if one is typed and the field applies (single videos)."""
+        if self.name_box.isHidden():
+            return ""
+        return engine.custom_stem(self.dl_name.text())
+
+    def _update_name_hint(self):
+        name = self._custom_name()
+        if not name:
+            self.dl_name_hint.hide()
+            return
+        fmt = self.format.currentData() or "mp4"
+        folder = engine.out_folder(Path(self.outdir), fmt)
+        plain = engine.fit_path(folder, name, [], fmt)
+        final = engine.unique_path(plain)
+        self.dl_name_hint.setText(self.t("name_saved_as", name=final.name) if final == plain
+                                  else self.t("name_taken", old=plain.name, name=final.name))
+        self.dl_name_hint.show()
+
     @safe
     def _update_dl_button(self):
         if not hasattr(self, "dl_btn"):
             return
+        self._update_name_hint()
         t = self.t
         fmt = (self.format.currentData() or "").upper()
         size = self._selected_size()
@@ -1512,7 +1583,7 @@ class KutuWindow(QMainWindow):
             t("dl_n_videos" if self.seg.value == "video" else "dl_n_audios", n=n)
         if self.seg.value == "video":
             h = self.quality.currentData()
-            parts = [what, engine.res_label(h) if h else t("q_best"), fmt]
+            parts = [what, self._q_label(h) if h else t("q_best"), fmt]
         else:
             parts = [what, fmt]
         sp = self.speed.currentData()
@@ -1724,13 +1795,14 @@ class KutuWindow(QMainWindow):
         force = bool(fit_mb) and self.dl_force.isVisible() and self.dl_force.isChecked()
         if items:
             fit_mb = None
+        name = None if items else (self._custom_name() or None)
         if mode == "video":
             fn = lambda r: engine.download_video(r, self.tools, url, out, h, ef, sp, fmt, info, items, cut,  # noqa: E731
-                                                 fit_mb, force)
-            quality = engine.res_label(h) if h else "best"  # translated when shown, not when saved
+                                                 fit_mb, force, name)
+            quality = self._q_label(h) if h else "best"  # translated when shown, not when saved
         else:
             fn = lambda r: engine.download_audio(r, self.tools, url, out, sp, fmt, info, items, cut, fit_mb,  # noqa: E731
-                                                 force)
+                                                 force, name)
             quality = ""
         thumb = self.thumb_bytes if (info or items) else None
         sig = self._dl_sig()
@@ -1740,6 +1812,9 @@ class KutuWindow(QMainWindow):
             entry["cut"] = self._cut_label(cut, (self.summary or {}).get("duration"))
         if fit_mb:
             entry["fit"] = fit_mb
+        if name:  # the list shows your name; the original title and the link stay with it
+            entry["orig_title"] = entry["title"]
+            entry["title"] = engine.safe_name(name)
         if self.run_job(self.dl_status, fn, entry, thumb, sig, warn_on=self.dl_btn):
             self._cooldown_dl()
 
@@ -1753,7 +1828,7 @@ class KutuWindow(QMainWindow):
         items = self.picker.selected() if (self.summary or {}).get("playlist") else []
         return ("dl", mode, self.url.text().strip(), h, self.format.currentData(), self.speed.currentData(),
                 self.edit_friendly.isChecked() if mode == "video" else None, tuple(items), self._dl_cut()[0],
-                self.dl_fit.value() if self.dl_fit.combo.isEnabled() else None)
+                self.dl_fit.value() if self.dl_fit.combo.isEnabled() else None, self._custom_name())
 
     def _cooldown_dl(self, seconds: int = 5):
         """A few seconds where the *same* download can't be started again (double clicks).
@@ -2462,10 +2537,14 @@ class KutuWindow(QMainWindow):
         upd = {"status": "ok", "files": files}
         if files and ctx["entry"].get("title") == ctx["entry"].get("source") and ctx["entry"]["kind"] != "convert":
             upd["title"] = Path(files[0]).stem.split(" [")[0]  # we never got the title from the preview
+        if files and ctx["entry"].get("orig_title"):
+            upd["title"] = Path(files[0]).stem  # the custom name as saved, " (2)" included
         skipped = int(self.job.runner.warnings[0]) if self.job and self.job.runner.warnings else 0
         if skipped:
             upd["skipped"] = skipped
         res = [x for x in engine.name_tags(files[0]) if x.endswith("p") or x in ("4K", "8K")] if files else []
+        if files and not res and self.job and self.job.runner.resolution:
+            res = [self.job.runner.resolution]  # custom names have no [1080p] tag to read it from
         if res and ctx["entry"].get("kind") == "video":
             upd["quality"] = res[0]  # 'Best' becomes what you actually got
             ctx["entry"]["quality"] = res[0]

@@ -102,13 +102,12 @@ Done in Dec 2026: the website and README now lead with the creator angle ("A fre
 make videos", "Tailored for editors"), the FAQ covers age-restricted videos, and the personal note is the
 same on the site and in the README (he wrote the final text; change it only when he asks).
 
-1. First-run setup page: the red "Missing" label (`setup_missing`) reads like an error before anything
-   went wrong. Use a calm, neutral "Not installed" style.
-2. 2.0.0, built one feature at a time (he agreed it's big enough for 2.0):
-   - Custom download filenames: optional name field, original title when empty; no `[1080p]` tags on a
-     custom name; Kutu adds the extension (and strips one the user typed); show the final name under the
-     field (cleaned characters, " (2)" if taken) as text, never a popup; history shows the custom name and
-     keeps the original title and link. Playlists keep original names.
+Built for 2.0.0 so far (on `main`, not released): grey "Not installed" on the setup page; custom file
+names (field under the preview card, final name shown under it, history keeps original title and link);
+quality names like YouTube's (a wide 1920x864 is "1080p", shrinking fits the 16:9 frame of that quality);
+"Try again" under a failed preview; FAQ entry on "1080p Premium" (needs a Premium sign-in, so never).
+
+1. 2.0.0, built one feature at a time (he agreed it's big enough for 2.0):
    - Subtitles: language list from the preview info (no extra request); uploaded subtitles first,
      auto-generated and auto-translated clearly labelled; SRT next to the video; burn-in optional (re-encode).
    - Audio dubs: pick from the video's audio languages; original is the default; AI auto-dubs labelled.
@@ -118,5 +117,9 @@ same on the site and in the README (he wrote the final text; change it only when
      single video's preview card too.
    - Single frame as PNG on the Convert page (videos you already have): type a time, see the frame, save.
    - HEIC (iPhone photos) on Convert, only after testing with a real iPhone file.
-3. When WinGet merges: add `winget install MMT-ElectriX.Kutu` to the README and the site, and a release
+   - Before release: new screenshots for the README and the site (`docs/*.png`, `docs/site/img/*.webp`,
+     English and Turkish) showing the new Download page, taken with a real video so thumbnails aren't empty.
+   - The README and site go live the moment `main` is pushed, while people still download the last release.
+     So text about unreleased features (like "Your own file names") should be pushed with the release.
+2. When WinGet merges: add `winget install MMT-ElectriX.Kutu` to the README and the site, and a release
    workflow step that submits new versions to WinGet automatically.

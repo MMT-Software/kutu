@@ -1428,6 +1428,12 @@ class HistoryRow(QFrame):
         bits.append(_when(e.get("time", 0), t))
         meta.setText("  ·  ".join(bits))
         texts.addWidget(meta)
+        if e.get("orig_title"):  # saved under a custom name: where it came from gets its own line
+            orig = ElidedLabel()
+            orig.setObjectName("horig")
+            orig.setText(t("h_orig", title=e["orig_title"]))
+            texts.addWidget(orig)
+            title.setToolTip(f"{e['orig_title']}\n{e.get('source') or ''}".strip())
         st = e.get("status")
         if st == "ok" and e.get("skipped"):
             s = ElidedLabel()
@@ -1449,7 +1455,8 @@ class HistoryRow(QFrame):
             texts.addWidget(s)
         lay.addLayout(texts, 1)
         status = [w.text() for w in self.findChildren(ElidedLabel) if w.objectName() == "hstatus"]
-        speak(self, title.text(), ", ".join([meta.text().replace("  ·  ", ", ")] + status))
+        orig = [w.text() for w in self.findChildren(ElidedLabel) if w.objectName() == "horig"]
+        speak(self, title.text(), ", ".join([meta.text().replace("  ·  ", ", ")] + orig + status))
 
         files = [f for f in e.get("files", []) if Path(f).exists()]
         if st == "ok":
