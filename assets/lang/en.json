@@ -156,7 +156,7 @@
   "setup_ffmpeg": "Converts and merges video and audio",
   "setup_deno": "Needed by YouTube for every quality",
   "setup_found": "Found ✓",
-  "setup_missing": "Missing",
+  "setup_missing": "Not installed",
   "setup_row_done": "Downloaded ✓",
   "setup_row_now": "Downloading… {p}%",
   "setup_btn": "Download helpers (≈ {mb} MB)",

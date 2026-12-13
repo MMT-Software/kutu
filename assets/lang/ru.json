@@ -156,7 +156,7 @@
   "setup_ffmpeg": "Конвертирует и объединяет видео и звук",
   "setup_deno": "Нужен YouTube для любого качества",
   "setup_found": "Найдено ✓",
-  "setup_missing": "Нет",
+  "setup_missing": "Не установлено",
   "setup_row_done": "Загружено ✓",
   "setup_row_now": "Загрузка… {p}%",
   "setup_btn": "Скачать инструменты (≈ {mb} MB)",

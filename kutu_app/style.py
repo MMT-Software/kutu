@@ -201,7 +201,7 @@ QMenu::separator {{ height: 1px; background: rgba(255,255,255,0.08); margin: 5px
 #htitle {{ font-weight: 600; }}
 #hstatus {{ color: {MUTED}; font-size: 8.5pt; }}
 #hstatus[error="true"] {{ color: {RED}; }}
-#state {{ color: {RED}; font-weight: 600; }}
+#state {{ color: {MUTED}; font-weight: 600; }}  /* "Not installed": calm grey, nothing has gone wrong yet */
 #state[ok="true"] {{ color: {GREEN}; }}
 #state[now="true"] {{ color: {ACCENT_HI}; }}
 

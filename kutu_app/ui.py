@@ -2593,7 +2593,8 @@ class KutuWindow(QMainWindow):
             self.setup_status.setText("")
 
     def _render_setup_state(self, key: str, found: bool):
-        """Each helper says where it is: Missing, Downloading… 42%, Downloaded ✓ (or Found ✓ if it was there)."""
+        """Each helper says where it is: Not installed (grey, not an error), Downloading… 42%,
+        Downloaded ✓ (or Found ✓ if it was there)."""
         live = getattr(self, "_setup_live", {}).get(key)
         state = self.setup_rows[key][1]
         if live == "done":

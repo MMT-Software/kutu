@@ -156,7 +156,7 @@
   "setup_ffmpeg": "Convierte y une vídeo y audio",
   "setup_deno": "YouTube lo necesita para todas las calidades",
   "setup_found": "Encontrado ✓",
-  "setup_missing": "Falta",
+  "setup_missing": "No instalado",
   "setup_row_done": "Descargado ✓",
   "setup_row_now": "Descargando… {p} %",
   "setup_btn": "Descargar herramientas (≈ {mb} MB)",

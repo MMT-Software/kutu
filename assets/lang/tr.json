@@ -156,7 +156,7 @@
   "setup_ffmpeg": "Video ve sesi dönüştürür, birleştirir",
   "setup_deno": "YouTube'un tüm kaliteleri vermesi için gerekli",
   "setup_found": "Bulundu ✓",
-  "setup_missing": "Eksik",
+  "setup_missing": "Kurulu değil",
   "setup_row_done": "İndirildi ✓",
   "setup_row_now": "İndiriliyor… %{p}",
   "setup_btn": "Yardımcıları indir (≈ {mb} MB)",

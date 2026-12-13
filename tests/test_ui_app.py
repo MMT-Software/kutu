@@ -178,6 +178,15 @@ def test_first_run_setup_page(qapp, pump, monkeypatch, tmp_path):
         assert focus_name(w) != "logo"
         assert "not installed" in w.tools_label.text()
         assert w.setup_btn.isVisible()
+        # a helper that isn't there yet is a calm grey "Not installed", not a red error
+        from kutu_app import style
+        w._render_setup_state("ffmpeg", False)
+        pump()
+        state = w.setup_rows["ffmpeg"][1]
+        state.ensurePolished()
+        colour = state.palette().color(state.foregroundRole()).name().upper()
+        assert state.text() == "Not installed"
+        assert colour == style.MUTED.upper() and colour != style.RED.upper()
     finally:
         pump(5, lambda: not any(t.isRunning() for t in w._tasks))
         w.hide()
