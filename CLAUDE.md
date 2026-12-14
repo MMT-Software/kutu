@@ -124,8 +124,6 @@ its own. Playlist and channel rows show thumbnails with a button to save each on
 (he decided; still needs a real iPhone file before adding).
 
 1. 2.0.0, built one feature at a time (he agreed it's big enough for 2.0):
-   - Before release: new screenshots for the README and the site (`docs/*.png`, `docs/site/img/*.webp`,
-     English and Turkish) showing the new Download page, taken with a real video so thumbnails aren't empty.
    - The README and site go live the moment `main` is pushed, while people still download the last release.
      So text about unreleased features (like "Your own file names") should be pushed with the release.
 2. When WinGet merges: add `winget install MMT-ElectriX.Kutu` to the README and the site, and a release

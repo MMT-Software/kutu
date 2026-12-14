@@ -44,7 +44,7 @@ Type a start and an end, like `1:10` to `3:10`. When the site allows it, Kutu on
 
 Pick 10, 20 (Discord), 25 (Gmail) or 50 MB, or type your own. Kutu gives the busy, fast-moving parts of the video more of the bitrate, so it stays sharp where it counts, and it only lowers the resolution when it has to. It tells you the plan before you start, and if something is already small enough, it leaves it alone.
 
-![The Download page: a video preview, quality, format, speed and size options, and a cut from 1:10 to 3:10](docs/download.png)
+![The Download page: a video preview with Save thumbnail, a custom file name, quality, format, speed and size options, and the Spanish dub picked under Audio and subtitles](docs/download.png)
 
 ### Convert your files
 
