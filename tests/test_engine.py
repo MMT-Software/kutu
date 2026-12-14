@@ -291,6 +291,9 @@ def yt_like_info(server: str) -> dict:
         ],
         "subtitles": {"en": [{"url": f"{server}/dub.en.srt", "ext": "srt", "name": "English"}]},
         "automatic_captions": {},
+        # like YouTube: the biggest size is listed but missing (old videos have no maxresdefault)
+        "thumbnails": [{"url": f"{server}/transparent.webp", "width": 300, "height": 200, "preference": -10},
+                       {"url": f"{server}/maxresdefault.jpg", "width": 1280, "height": 720, "preference": 0}],
     }
 
 
@@ -408,3 +411,64 @@ def test_burned_in_subtitles(run, tools, server, tmp_path):
     w, h = diff.size
     assert diff.crop((0, h * 2 // 3, w, h)).getbbox(), "text at the bottom of the picture"
     assert not diff.point(lambda v: 255 if v > 40 else 0).crop((0, 0, w, h // 2)).getbbox(), "and only there"
+
+
+# ---------------------------------------------------------------- thumbnails and covers
+def test_save_thumbnail(server, tmp_path):
+    from PIL import Image
+    info = yt_like_info(server)
+    assert engine.thumb_candidates(info)[0].endswith("maxresdefault.jpg"), "biggest first"
+    p = engine.save_thumbnail(info, tmp_path)
+    assert p.name == "Dub test [thumbnail].jpg", "the missing big one was skipped, the WebP saved as JPG"
+    with Image.open(p) as im:
+        assert im.format == "JPEG" and im.size == (300, 200)
+    assert engine.save_thumbnail(info, tmp_path, "My thumb.png").name == "My thumb.jpg", "your name, as a JPG"
+    assert engine.save_thumbnail(info, tmp_path).name == "Dub test [thumbnail] (2).jpg", "never overwrites"
+    info["thumbnails"] = [{"url": f"{server}/nope.jpg"}]
+    with pytest.raises(engine.KutuError):
+        engine.save_thumbnail(info, tmp_path)
+
+
+def has_cover(tools, path) -> bool:
+    import json
+    import subprocess
+    out = subprocess.run([tools.ffprobe, "-v", "error", "-show_entries", "stream=codec_type:stream_disposition=attached_pic",
+                          "-of", "json", str(path)], capture_output=True, text=True).stdout
+    return any(s.get("codec_type") == "video" and s.get("disposition", {}).get("attached_pic")
+               for s in json.loads(out).get("streams", []))
+
+
+@pytest.mark.parametrize("fmt, cover", [("mp3", True), ("m4a", True), ("wav", False)])
+def test_audio_downloads_get_the_thumbnail_as_cover(run, tools, server, tmp_path, fmt, cover):
+    """MP3 and M4A get the video's thumbnail as their cover (music players and File Explorer show it)."""
+    info = yt_like_info(server)
+    a, _ = run(lambda r: engine.download_audio(r, tools, info["webpage_url"], tmp_path, fmt=fmt, info=info))
+    assert a[0].suffix == "." + fmt and has_cover(tools, a[0]) == cover
+    assert sample_rate(tools, a[0]) == 48000, "the sound is untouched"
+    cut, _ = run(lambda r: engine.download_audio(r, tools, info["webpage_url"], tmp_path, fmt=fmt, info=info,
+                                                 cut=(1, 3), speed=1.5))
+    assert has_cover(tools, cut[0]) == cover, "also when Kutu cuts and re-encodes it"
+
+
+def test_mp4_downloads_get_the_thumbnail_as_cover(run, tools, server, tmp_path):
+    """File Explorer shows the video's own thumbnail. Only MP4 (checked in DaVinci Resolve: imports normally)."""
+    info = yt_like_info(server)
+
+    def get(**kw):
+        files, _ = run(lambda r: engine.download_video(r, tools, info["webpage_url"], tmp_path, info=info, **kw))
+        return files[0]
+    mp4 = get(name="with cover")
+    p = engine.probe(tools, mp4)
+    assert has_cover(tools, mp4) and (p["v"], p["w"], p["h"]) == ("h264", 640, 360), "the picture is still the video"
+    assert sample_rate(tools, mp4) == 48000, "and the sound is still there"
+    assert not has_cover(tools, get(name="mkv", fmt="mkv")), "MKV and MOV weren't checked in editors"
+    assert has_cover(tools, get(name="clip", cut=(1, 3), speed=2.0)), "clips too"
+
+
+def test_no_cover_when_shrinking_to_a_size(run, tools, server, tmp_path):
+    """A cover adds 100-300 KB, which could push a file over a limit like Discord's."""
+    info = yt_like_info(server)
+    v, _ = run(lambda r: engine.download_video(r, tools, info["webpage_url"], tmp_path, info=info, fit_mb=10))
+    a, _ = run(lambda r: engine.download_audio(r, tools, info["webpage_url"], tmp_path, fmt="mp3", info=info,
+                                               fit_mb=10))
+    assert not has_cover(tools, v[0]) and not has_cover(tools, a[0])

@@ -111,11 +111,13 @@ AI dubs labelled, works for audio too), subtitles (uploaded, auto-generated, aut
 and Kutu languages first) saved as an SRT with the video's name or burned in. Subtitles are fetched in their
 own step, so a refusal never costs the video (a toast says so). Auto-translated ones work (he burned in
 Turkish on a Kurzgesagt video); YouTube only refuses them ("429") after many requests in a row.
+"Save thumbnail" on the preview card (biggest size as JPG, into Downloads\Kutu\Images, custom name if
+typed); MP3, M4A and MP4 downloads get the thumbnail as their cover (he checked an MP4 with a cover in
+DaVinci Resolve: imports normally; Premiere and CapCut untested), never when shrinking to a size.
 
 1. 2.0.0, built one feature at a time (he agreed it's big enough for 2.0):
    - Channel links on the Download page (preferred over a 4th page): avatar/banner/name with save buttons,
-     newest videos in batches with thumbnails, tick to download, save any thumbnail. "Save thumbnail" on a
-     single video's preview card too.
+     newest videos in batches with thumbnails, tick to download, save any thumbnail.
    - Single frame as PNG on the Convert page (videos you already have): type a time, see the frame, save.
    - HEIC (iPhone photos) on Convert, only after testing with a real iPhone file.
    - Before release: new screenshots for the README and the site (`docs/*.png`, `docs/site/img/*.webp`,

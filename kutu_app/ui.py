@@ -520,6 +520,14 @@ class KutuWindow(QMainWindow):
         self.pv_retry.clicked.connect(self.retry_info)
         self.pv_retry.hide()
         pt.addWidget(self.pv_retry, 0, Qt.AlignLeft)
+        # the video's thumbnail as a JPG, at the biggest size the site has
+        self.pv_save_thumb = QPushButton()
+        self.pv_save_thumb.setObjectName("link")
+        self.pv_save_thumb.setCursor(Qt.PointingHandCursor)
+        self.pv_save_thumb.setIcon(QIcon(asset("image.svg")))
+        self.pv_save_thumb.clicked.connect(self.save_thumb)
+        self.pv_save_thumb.hide()
+        pt.addWidget(self.pv_save_thumb, 0, Qt.AlignLeft)
         pt.addStretch(1)
         ph.addLayout(pt, 1)
         self.pv_clear = QPushButton("✕")
@@ -1128,7 +1136,8 @@ class KutuWindow(QMainWindow):
         self.av_close.setText(t("av_close"))
         self.dl_burn.setText(t("av_burn"))
         self._fill_av()
-        self.pv_retry.setText(" " + t("setup_retry"))  # a space after the icon, like the ✂ link
+        self.pv_retry.setText(" " + t("setup_retry"))
+        self.pv_save_thumb.setText(" " + t("thumb_save"))  # a space after the icon, like the ✂ link
         self.dl_cut_from_label.setText(t("cut_dl_from"))
         self.dl_cut_to_label.setText(t("cut_to"))
         self.dl_cut_from.setPlaceholderText("0:00")
@@ -1188,6 +1197,7 @@ class KutuWindow(QMainWindow):
         for b in self.url.findChildren(QToolButton) + self.dl_name.findChildren(QToolButton):
             speak(b, t("clear"))  # the little ✕ Qt puts inside the field
         speak(self.pv_clear, t("clear"))
+        speak(self.pv_save_thumb, t("thumb_save"))
         speak(self.dl_cut_from, t("cut_dl_from"), t("cut_tip"))
         speak(self.dl_cut_to, t("cut_dl_from") + " … " + t("cut_to"), t("cut_tip"))
         speak(self.dl_audio, t("av_audio"))
@@ -1392,8 +1402,30 @@ class KutuWindow(QMainWindow):
         self.info_url = ""
         self._fetch_info()
 
+    def save_thumb(self):
+        """Save the thumbnail of the video in the preview (in the background; a toast says where)."""
+        info, s = self.info, self.summary or {}
+        if not info or s.get("playlist"):
+            return
+        out = engine.out_folder(Path(self.outdir), "jpg")
+        name = self._custom_name() or None
+        self.pv_save_thumb.setEnabled(False)
+
+        def done(path):
+            self.pv_save_thumb.setEnabled(True)
+            self.toasts.push(True, self.t("thumb_saved"), Path(path).name, "", self.t("show_folder"),
+                             lambda: self.show_file([str(path)]), PAGE_DOWNLOAD)
+
+        def failed(e):
+            self.pv_save_thumb.setEnabled(True)
+            self.toasts.push(False, self.t("thumb_failed_title"), self.t("err_no_thumb"), "", self.t("close"),
+                             lambda: None, PAGE_DOWNLOAD)
+        self._spawn(lambda: engine.save_thumbnail(info, out, name), done, failed)
+
     def _pv_state(self, key: str, error: bool = False):
         self.pv_retry.setVisible(error)  # only a failed preview offers to try again
+        self.pv_save_thumb.setVisible(not error and key == "" and bool(self.info) and bool(
+            engine.thumb_candidates(self.info)) and not (self.summary or {}).get("playlist"))
         self.pv_state.setProperty("key", key)
         self.pv_state.setProperty("error", error)
         self.pv_state.setText(self.t(key) if key else "")

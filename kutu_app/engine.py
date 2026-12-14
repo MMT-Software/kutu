@@ -790,6 +790,75 @@ def pick_thumb(info: dict) -> Optional[str]:
     return info.get("thumbnail") or (thumbs[-1]["url"] if thumbs else None)
 
 
+def thumb_candidates(info: dict) -> list[str]:
+    """Thumbnail links, biggest first. YouTube lists sizes it may not have (old videos have no
+    maxresdefault), so the caller tries them in order."""
+    thumbs = [t for t in (info.get("thumbnails") or []) if t.get("url")]
+    thumbs.sort(key=lambda t: ((t.get("width") or 0) * (t.get("height") or 0), t.get("preference") or -99),
+                reverse=True)
+    urls = [t["url"] for t in thumbs]
+    if info.get("thumbnail") and info["thumbnail"] not in urls:
+        urls.insert(0 if not thumbs else len(urls), info["thumbnail"])
+    return list(dict.fromkeys(urls))
+
+
+def save_thumbnail(info: dict, outdir: Path, name: Optional[str] = None,
+                   fetch: Optional[Callable[[str], Optional[bytes]]] = None) -> Path:
+    """The video's thumbnail at the biggest size the site has, as a JPG (WebP doesn't open everywhere).
+    Named like the video with a [thumbnail] tag, or exactly your custom name."""
+    import io
+
+    from PIL import Image
+    from .tools import http_bytes
+    fetch = fetch or (lambda url: http_bytes(url, 20, 20_000_000))
+    for url in thumb_candidates(info):
+        data = fetch(url)
+        if not data:
+            continue
+        try:
+            with Image.open(io.BytesIO(data)) as im:
+                im.load()
+                if min(im.size) < 2:
+                    continue
+                pic = im.convert("RGB")
+        except Exception:
+            continue
+        outdir.mkdir(parents=True, exist_ok=True)
+        stem = custom_stem(name)
+        dest = unique_path(outdir / f"{safe_name(stem)}.jpg") if stem else \
+            unique_path(fit_path(outdir, info.get("title") or info.get("id") or "thumbnail", ["thumbnail"], "jpg"))
+        if url.split("?")[0].lower().endswith((".jpg", ".jpeg")) and data[:3] == b"\xff\xd8\xff":
+            dest.write_bytes(data)  # already a JPG: keep it exactly as the site made it
+        else:
+            pic.save(dest, "JPEG", quality=95)
+        return dest
+    raise KutuError("err_no_thumb")
+
+
+# the video's thumbnail goes inside these as their cover: File Explorer and music players show it.
+# MP4 was checked in DaVinci Resolve (imports normally, no extra still on the timeline); MKV and MOV weren't.
+COVER_FORMATS = ("mp3", "m4a", "mp4")
+
+
+def _embed_cover(runner: Runner, tools: Tools, path: Path, jpg: Path) -> None:
+    """Put the thumbnail inside the file as its cover. If that fails, the file stays as it was."""
+    out = path.with_name(path.stem + ".cover" + path.suffix)
+    video = path.suffix.lower() == ".mp4"
+    args = ["-i", str(path), "-i", str(jpg), "-map", "0:v:0" if video else "0:a", "-map", "0:a?" if video else "1:0"]
+    args += (["-map", "1:0", "-disposition:v:1", "attached_pic", "-movflags", "+faststart"] if video
+             else ["-disposition:v:0", "attached_pic"])
+    args += ["-c", "copy"]
+    if path.suffix.lower() == ".mp3":
+        args += ["-id3v2_version", "3", "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)"]
+    try:
+        run_ffmpeg(runner, tools, args + [str(out)], None, "st_remux")
+        os.replace(out, path)
+    except KutuError:
+        runner.check()
+        out.unlink(missing_ok=True)
+        runner.on_log("Couldn't add the cover picture; the file is saved without it.")
+
+
 # --------------------------------------------------------------------------- jobs: download
 
 def _ytdlp_base(tools: Tools, work: Path) -> list[str]:
@@ -929,6 +998,8 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
             audio_lang, sub = None, None
         pick = f"bv*+ba[language={audio_lang}]/bv*+ba/b" if audio_lang else "bv*+ba/b"
         cmd = _ytdlp_base(tools, work) + ["-f", pick, "-S", ",".join(sort), "--merge-output-format", "mkv"]
+        if fmt in COVER_FORMATS and not fit_mb:  # the thumbnail becomes the file's cover in File Explorer
+            cmd += ["--write-thumbnail", "--convert-thumbnails", "jpg"]
         _fetch_subs(runner, tools, work, url, info, sub)
         local_cut, local_speed = None, speed
         if items:
@@ -961,6 +1032,9 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
                 f2 = _finish_video(runner, tools, f, edit_friendly or fmt == "mov", local_speed, fmt, local_cut,
                                    burn_srt)
                 f2, squeezed = fit_finished(runner, tools, f2, fmt, fit_mb, force)
+            cover = work / f"{f.stem}.jpg"
+            if fmt in COVER_FORMATS and not fit_mb and cover.is_file():
+                _embed_cover(runner, tools, f2, cover)
             p = probe(tools, f2)
             tags = [quality_label(p["w"], p["h"]), cut_tag(cut), speed_tag(speed),
                     f"{fit_mb:g}MB" if squeezed else ""]
@@ -1059,6 +1133,8 @@ def download_audio(runner: Runner, tools: Tools, url: str, outdir: Path, speed: 
             want = [c.replace("ba", f"ba[language={audio_lang}]", 1) for c in sel.split("/") if c.startswith("ba")]
             sel = "/".join(want + [sel])
         base = _ytdlp_base(tools, work) + ["-f", sel]
+        if fmt in COVER_FORMATS and not fit_mb:  # becomes the file's cover (not when it must fit a size)
+            base += ["--write-thumbnail", "--convert-thumbnails", "jpg"]
         extract = ["-x", "--audio-format", fmt, "--audio-quality", "0"]
         local_cut, local_speed = None, speed
         if items:
@@ -1085,6 +1161,9 @@ def download_audio(runner: Runner, tools: Tools, url: str, outdir: Path, speed: 
             elif fit_mb:
                 f, squeezed = fit_finished(runner, tools, f, fmt, fit_mb, force)
             stem = f.stem[:-4] if f.stem.endswith(".fit") else f.stem
+            cover = work / f"{stem}.jpg"
+            if fmt in COVER_FORMATS and cover.is_file():
+                _embed_cover(runner, tools, f, cover)
             tags = [cut_tag(cut), speed_tag(speed), f"{fit_mb:g}MB" if squeezed else ""]
             if name and custom_stem(name) and not items:
                 dest = custom_dest(outdir, name, fmt)

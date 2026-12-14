@@ -398,3 +398,26 @@ def test_download_passes_dub_and_subtitles(window, pump, server, monkeypatch, tm
     assert pump(15, lambda: w.info is not None and w.info.get("id") != "dubtest")
     pump(0.2)
     assert w.av_box.isHidden() and w._av_audio() is None and w._av_sub() is None, "a new link starts fresh"
+
+
+def test_save_thumbnail_from_the_preview(window, pump, server, monkeypatch, tmp_path):
+    w = window
+    w.outdir = str(tmp_path)
+    w.open_download("video")
+    pump()
+    w.url.setText(f"{server}/clip_b.mp4")
+    assert pump(15, lambda: w.info is not None)
+    pump(0.2)
+    assert w.pv_save_thumb.isHidden(), "no thumbnail, no button"
+    _yt_like(monkeypatch, server)
+    w.url.setText(f"{server}/dub_video.mp4")
+    assert pump(15, lambda: w.info is not None and w.info.get("id") == "dubtest")
+    pump(0.2)
+    assert w.pv_save_thumb.isVisible()
+    w.dl_name.setText("Hook frame")
+    w.pv_save_thumb.click()
+    saved = tmp_path / "Images" / "Hook frame.jpg"
+    assert pump(15, lambda: saved.exists()), "your custom name, in Kutu's Images folder"
+    pump(0.3)
+    titles = [l.text() for t in w.toasts.visible() for l in t.findChildren(QLabel)]
+    assert w.t("thumb_saved") in titles and "Hook frame.jpg" in titles
