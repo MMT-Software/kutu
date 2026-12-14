@@ -7,3 +7,5 @@ certifi==2026.11.20
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.10
 pytest==9.2.0
+pytest-xdist==3.9.0
+execnet==2.1.2

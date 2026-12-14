@@ -10,6 +10,8 @@ Texts that end in "…" on purpose (file names, titles) are skipped. Failures re
 """
 from __future__ import annotations
 
+import time
+
 import pytest
 from PySide6.QtCore import QRect
 from PySide6.QtWidgets import QCheckBox, QComboBox, QLabel, QPushButton, QWidget
@@ -187,6 +189,16 @@ def states(w, pump, server, media, tmp_path):
     pump(20, lambda: w.info is not None and w.picker.isVisible())
     pump(0.3)
     yield "download page, playlist"
+    from tests.test_engine import channel_info
+    real_fetch = ui.engine.fetch_info
+    ui.engine.fetch_info = lambda *a, **k: channel_info(server)
+    try:
+        w.url.setText("https://www.youtube.com/@testchannel")
+        pump(15, lambda: w.info is not None and w.picker.more_btn.isVisible())
+        pump(0.5)
+        yield "download page, channel"
+    finally:
+        ui.engine.fetch_info = real_fetch
     w.url.setText(f"{server}/gone.mp4")
     pump(15, lambda: "404" in w.dl_status.log.toPlainText())
     pump(0.3)
@@ -216,6 +228,15 @@ def states(w, pump, server, media, tmp_path):
     w._refresh_cv()
     pump()
     yield "convert page, gif"
+    w.files[0]["fmt"] = "frame"
+    w.files[0]["cut_open"] = False
+    w._refresh_cv()
+    w.file_list.rows[0].frame_at.setText("0:30")
+    pump(1)
+    yield "convert page, PNG frame"
+    w.file_list.rows[0].frame_at.setText("9:00")
+    pump()
+    yield "convert page, PNG frame too late"
 
     w.go(ui.PAGE_SETTINGS)
     pump(0.4)
@@ -234,6 +255,16 @@ def states(w, pump, server, media, tmp_path):
     w.setup_btn.show()
     pump()
     yield "setup page, failed"
+
+
+def settle(widget: QWidget, pump, most: float = 3.0):
+    """Wait until the layout stops changing (a few event rounds; longer when the PC is busy), not a fixed time:
+    measured too early, a text that's still being laid out looks wider than it is."""
+    last, same, end = None, 0, time.time() + most
+    while same < 3 and time.time() < end:
+        pump(0.05)
+        now = (widget.minimumSizeHint().width(), widget.width(), widget.height())
+        same, last = (same + 1 if now == last else 0), now
 
 
 def text_widths(root: QWidget) -> dict[str, tuple[int, str]]:
@@ -255,6 +286,7 @@ def english():
     return {}
 
 
+@pytest.mark.xdist_group("text_fit")  # one runner, in order: English first, the others compare with it
 @pytest.mark.parametrize("lang", list(STRINGS))
 def test_texts_fit(lang, window, pump, server, media, tmp_path, english):
     w = window
@@ -308,16 +340,17 @@ def test_every_page_fits_the_narrowest_window(window, pump):
     w.set_versions.setText("yt-dlp 2026.11.23   ·   FFmpeg 9.1   ·   Deno 2.5.6")
     w.set_path.setText(r"C:\Users\Someone With A Long Name\OneDrive - Company Name Ltd\Belgeler\Videolar\Kutu indirmeleri")
     w.resize(100, 600)  # Windows won't go below the window's own minimum
-    pump(5)
+    settle(w, pump)
     too_wide = []
     for lang in STRINGS:
         w.t = ui.Tr(lang)
         w.retranslate()
         for page in (ui.PAGE_SETUP, ui.PAGE_HOME, ui.PAGE_DOWNLOAD, ui.PAGE_CONVERT, ui.PAGE_SETTINGS):
             w.go(page)
-            pump(2)
             sa = w.stack.widget(page)
             inner = sa.widget() if hasattr(sa, "widget") else sa
+            settle(inner, pump)
+            settle(sa, pump)
             have = sa.viewport().width() if hasattr(sa, "viewport") else sa.width()
             if inner.minimumSizeHint().width() > have:
                 too_wide.append(f"{lang} page {page}: needs {inner.minimumSizeHint().width()} px, has {have}")

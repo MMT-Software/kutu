@@ -172,3 +172,37 @@ def test_keyboard_rows(cv, pump, media, qapp):
     QTest.keyClick(qapp.focusWidget(), Qt.Key_Delete)
     pump()
     assert len(cv.files) == 1
+
+
+def test_png_frame_from_a_video(cv, pump, idle, media):
+    """Pick 'PNG frame', type a time, see that frame, save it into Images."""
+    cv.add_files([media / "long_h264.mp4"])
+    assert pump(10, lambda: cv.files[0].get("dur"))
+    row = cv.file_list.rows[0]
+    assert row.combo.itemData(1) == "frame", "first choice in a video's menu"
+    choose(pump, row, "frame")
+    row = cv.file_list.rows[0]
+    assert row.frame_panel.isVisible() and row.cut_btn is None and cv.fs_field.isHidden()
+    assert pump(10, lambda: cv.files[0].get("frame_pv")), "the preview of the first frame"
+    first = cv.files[0]["frame_pv"]
+    assert cv.cv_btn.main.text() == cv.t("cv_frame_go") and cv.cv_btn.isEnabled()
+    row.frame_at.setText("nonsense")
+    pump()
+    assert not cv.cv_btn.isEnabled() and row.frame_at.property("bad")
+    row.frame_at.setText("5:00")
+    pump()
+    assert cv.cv_btn.main.text() == cv.t("err_frame_late"), "the test video is one minute long"
+    row.frame_at.setText("0:30")
+    assert pump(10, lambda: cv.files[0].get("frame_pv") not in (None, first)), "the preview follows the time"
+    assert cv.cv_btn.isEnabled() and "0:30" in cv.cv_btn.detail.text()
+    cv.start_selected()
+    idle(cv)
+    got = [p for p in Path(cv.outdir).rglob("*") if p.is_file()]
+    assert [p.name for p in got] == ["long_h264 [frame 0m30s].png"] and got[0].parent.name == "Images"
+
+
+def test_frame_tip_only_while_the_list_is_empty(cv, pump, media):
+    assert cv.cv_tip.isVisible() and cv.t("cv_frame") in cv.cv_tip.text()
+    cv.add_files([media / "clip_b.mp4"])
+    pump(0.3)
+    assert cv.cv_tip.isHidden()

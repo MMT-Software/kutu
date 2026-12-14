@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
+import shiboken6
 from PySide6.QtCore import QEvent, QLocale, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -28,7 +29,7 @@ from .i18n import META, STRINGS, Tr, languages
 from .style import build_qss, dark_palette, load_fonts, use_clear_letters
 from .tools import APPROX_MB, Tools, http_bytes, is_offline, short_version
 from .widgets import (
-    ActivityPill, Responsive, ToastStack, Card, DropZone, ElidedLabel, FadeStack, FileList, HelpDot, SizeLimit, HistoryList, HistoryRow, MAX_FILES, PlaylistPicker, PrimaryButton, Toggle, field, LogDialog, Segmented, StatusPanel, Tile, asset, jpeg_thumb, muted,
+    ActivityPill, Banner, Responsive, ToastStack, Card, DropZone, ElidedLabel, FadeStack, FlowLayout, FileList, HelpDot, SizeLimit, HistoryList, HistoryRow, MAX_FILES, PlaylistPicker, PrimaryButton, Toggle, field, LogDialog, Segmented, StatusPanel, Tile, asset, jpeg_thumb, muted,
     pixmap_from_bytes, repolish, speak,
 )
 
@@ -488,6 +489,16 @@ class KutuWindow(QMainWindow):
         self.clip_note = muted()
         self.clip_note.hide()
         card.lay.addWidget(self.clip_note)
+        # while the field is empty: channel links work here too (easy to miss otherwise)
+        self.url_tip = muted()
+        self.url_tip.setObjectName("tiny")
+        self.url_tip.setWordWrap(True)
+        card.lay.addWidget(self.url_tip)
+
+        # a channel's banner, above its preview
+        self.ch_banner = Banner()
+        self.ch_banner.hide()
+        card.lay.addWidget(self.ch_banner)
 
         # preview
         self.preview = QFrame()
@@ -528,6 +539,21 @@ class KutuWindow(QMainWindow):
         self.pv_save_thumb.clicked.connect(self.save_thumb)
         self.pv_save_thumb.hide()
         pt.addWidget(self.pv_save_thumb, 0, Qt.AlignLeft)
+        # a channel: its avatar and banner, full size
+        self.ch_links = QWidget()
+        chl = QHBoxLayout(self.ch_links)
+        chl.setContentsMargins(0, 0, 0, 0)
+        chl.setSpacing(14)
+        self.pv_save_avatar, self.pv_save_banner = QPushButton(), QPushButton()
+        for b, what in ((self.pv_save_avatar, "avatar"), (self.pv_save_banner, "banner")):
+            b.setObjectName("link")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setIcon(QIcon(asset("image.svg")))
+            b.clicked.connect(lambda _=False, what=what: self._save_channel_pic(what))
+            chl.addWidget(b)
+        chl.addStretch(1)
+        self.ch_links.hide()
+        pt.addWidget(self.ch_links)
         pt.addStretch(1)
         ph.addLayout(pt, 1)
         self.pv_clear = QPushButton("✕")
@@ -542,6 +568,11 @@ class KutuWindow(QMainWindow):
         card.lay.addWidget(self.preview)
         self.picker = PlaylistPicker()
         self.picker.changed.connect(self._update_dl_button)
+        self.picker.thumb_clicked.connect(self._save_row_thumb)
+        self.picker.open_clicked.connect(lambda e: self.url.setText(e["url"]))  # as if you'd pasted it
+        self.picker.more_clicked.connect(self._load_more)
+        self.picker.load_thumb = lambda url, done: self._spawn(
+            lambda: jpeg_thumb(http_bytes(url) or b"", 128, 72), done, lambda e: done(None))
         self.picker.hide()
         card.lay.addWidget(self.picker)
 
@@ -739,11 +770,21 @@ class KutuWindow(QMainWindow):
         self.drop.clicked.connect(self.pick_file)
         self.drop.cleared.connect(self.clear_file)
         card.lay.addWidget(self.drop)
+        # while nothing is added: a frame of a video can be saved as a picture (easy to miss otherwise)
+        self.cv_tip = muted()
+        self.cv_tip.setObjectName("tiny")
+        self.cv_tip.setWordWrap(True)
+        card.lay.addWidget(self.cv_tip)
         self.file_list = FileList()
         self.file_list.hide()
         self.file_list.format_picked.connect(self._on_row_format)
         self.file_list.remove_clicked.connect(self.remove_file)
         self.file_list.cut_changed.connect(lambda _f: self._update_cv_button())
+        self.file_list.frame_changed.connect(self._frame_edited)
+        self._frame_timer = QTimer(self)
+        self._frame_timer.setSingleShot(True)
+        self._frame_timer.setInterval(350)  # while typing a time, only the last one gets fetched
+        self._frame_timer.timeout.connect(self._want_frames)
         self.file_list.exit_up.connect(lambda: self.drop.setFocus(Qt.TabFocusReason))
         self.file_list.exit_down.connect(lambda: self.cv_btn.setFocus(Qt.TabFocusReason) if self.cv_btn.isEnabled()
                                          else self._focus_first_format())
@@ -953,8 +994,7 @@ class KutuWindow(QMainWindow):
         self.about_line.setObjectName("htitle")
         self.about_line.setTextInteractionFlags(Qt.TextSelectableByMouse)
         lay.addWidget(self.about_line)
-        row = QHBoxLayout()
-        row.setSpacing(8)
+        row = FlowLayout(spacing=8)  # longer languages put the last button on a second line
         self.about_btns = []
         for key, fn in (("about_github", lambda: QDesktopServices.openUrl(QUrl(REPO_URL))),
                         ("about_report", self.report_problem),
@@ -969,7 +1009,6 @@ class KutuWindow(QMainWindow):
             b.setProperty("tkey", key)
             row.addWidget(b)
             self.about_btns.append(b)
-        row.addStretch(1)
         lay.addLayout(row)
         self.about_responsible = muted()
         self.about_responsible.setWordWrap(True)
@@ -1121,6 +1160,7 @@ class KutuWindow(QMainWindow):
         self.url.setPlaceholderText(t("url_ph"))
         self.paste_btn.setText("  " + t("paste"))
         self.clip_note.setText(t("from_clipboard"))
+        self.url_tip.setText(t("url_tip_channel"))
         self.q_label.setText(t("quality").upper())
         self.f_label.setText(t("format").upper())
         self.s_label.setText(t("speed").upper())
@@ -1137,7 +1177,9 @@ class KutuWindow(QMainWindow):
         self.dl_burn.setText(t("av_burn"))
         self._fill_av()
         self.pv_retry.setText(" " + t("setup_retry"))
-        self.pv_save_thumb.setText(" " + t("thumb_save"))  # a space after the icon, like the ✂ link
+        self.pv_save_thumb.setText(" " + t("thumb_save"))
+        self.pv_save_avatar.setText(" " + t("ch_save_avatar"))
+        self.pv_save_banner.setText(" " + t("ch_save_banner"))  # a space after the icon, like the ✂ link
         self.dl_cut_from_label.setText(t("cut_dl_from"))
         self.dl_cut_to_label.setText(t("cut_to"))
         self.dl_cut_from.setPlaceholderText("0:00")
@@ -1198,6 +1240,8 @@ class KutuWindow(QMainWindow):
             speak(b, t("clear"))  # the little ✕ Qt puts inside the field
         speak(self.pv_clear, t("clear"))
         speak(self.pv_save_thumb, t("thumb_save"))
+        speak(self.pv_save_avatar, t("ch_save_avatar"))
+        speak(self.pv_save_banner, t("ch_save_banner"))
         speak(self.dl_cut_from, t("cut_dl_from"), t("cut_tip"))
         speak(self.dl_cut_to, t("cut_dl_from") + " … " + t("cut_to"), t("cut_tip"))
         speak(self.dl_audio, t("av_audio"))
@@ -1240,9 +1284,24 @@ class KutuWindow(QMainWindow):
         self.retranslate()
 
     @staticmethod
-    def _short_path(p: str) -> str:
+    def _short_path(p: str, most: int = 40) -> str:
+        """The download folder for the footer: ~ for your user folder, and a long path (OneDrive work folders)
+        shortened in the middle, keeping where it starts and the last folders. Otherwise it would make the
+        whole window wider. The full path is in the tooltip."""
         home = str(Path.home())
-        return ("~" + p[len(home):]) if p.startswith(home) else p
+        s = ("~" + p[len(home):]) if p.startswith(home) else p
+        sep = "\\" if "\\" in s else "/"
+        parts = s.split(sep)
+        if s.startswith(sep * 2):  # \\server\share\...: keep the server's name
+            parts = [sep * 2 + parts[2]] + parts[3:]
+        if len(s) <= most or len(parts) <= 2:
+            return s
+        tail = [parts[-1]]
+        for part in reversed(parts[1:-1]):  # as many of the last folders as fit
+            if len(sep.join([parts[0], "…", part, *tail])) > most:
+                break
+            tail.insert(0, part)
+        return sep.join([parts[0], "…", *tail])
 
     # ================================================================== navigation
     def go(self, page: int):
@@ -1347,6 +1406,7 @@ class KutuWindow(QMainWindow):
             self.dl_status.dismiss()
         if text.strip() != self.clip_filled:
             self.clip_note.hide()
+        self.url_tip.setVisible(not text.strip())
         self.fetch_timer.start()
 
     def _fetch_info(self):
@@ -1356,6 +1416,7 @@ class KutuWindow(QMainWindow):
             self.info, self.info_url, self.summary, self.thumb_bytes = None, "", None, None
             self.preview.hide()
             self.picker.hide()
+            self.ch_banner.hide()
             self._reset_name()
             self._reset_av()
             self._fill_formats()
@@ -1376,10 +1437,12 @@ class KutuWindow(QMainWindow):
         self._reset_av()
         self.preview.show()
         self.pv_thumb.clear()
+        self.pv_thumb.setFixedSize(176, 99)
         self.pv_title.setText(short_url(url, 70))
         self.pv_sub.setText("")
         self._pv_state("fetching")
         self.picker.hide()
+        self.ch_banner.hide()
         self._fill_formats()
         self._fill_quality()
 
@@ -1402,30 +1465,66 @@ class KutuWindow(QMainWindow):
         self.info_url = ""
         self._fetch_info()
 
-    def save_thumb(self):
-        """Save the thumbnail of the video in the preview (in the background; a toast says where)."""
-        info, s = self.info, self.summary or {}
-        if not info or s.get("playlist"):
-            return
+    def _save_picture(self, info: dict, tag: str, saved: str, name: Optional[str] = None,
+                      button: Optional[QPushButton] = None):
+        """Save a picture (thumbnail, avatar, banner) into Kutu's Images folder, then say so in a toast."""
         out = engine.out_folder(Path(self.outdir), "jpg")
-        name = self._custom_name() or None
-        self.pv_save_thumb.setEnabled(False)
+        if button:
+            button.setEnabled(False)
+
+        def enable():  # a row's button may be gone by now: Load more or another tab rebuilds the list
+            if button is not None and shiboken6.isValid(button):
+                button.setEnabled(True)
 
         def done(path):
-            self.pv_save_thumb.setEnabled(True)
-            self.toasts.push(True, self.t("thumb_saved"), Path(path).name, "", self.t("show_folder"),
+            enable()
+            self.toasts.push(True, self.t(saved), Path(path).name, "", self.t("show_folder"),
                              lambda: self.show_file([str(path)]), PAGE_DOWNLOAD)
 
         def failed(e):
-            self.pv_save_thumb.setEnabled(True)
-            self.toasts.push(False, self.t("thumb_failed_title"), self.t("err_no_thumb"), "", self.t("close"),
+            enable()
+            self.toasts.push(False, self.t("img_failed_title"), self.t("err_no_thumb"), "", self.t("close"),
                              lambda: None, PAGE_DOWNLOAD)
-        self._spawn(lambda: engine.save_thumbnail(info, out, name), done, failed)
+        self._spawn(lambda: engine.save_thumbnail(info, out, name, tag=tag), done, failed)
+
+    def _save_channel_pic(self, what: str):
+        ch = (self.summary or {}).get("channel")
+        if ch and ch.get(what):
+            self._save_picture({"title": ch["name"], "thumbnails": [{"url": ch[what]}]}, what, f"ch_{what}_saved",
+                               button=self.pv_save_avatar if what == "avatar" else self.pv_save_banner)
+
+    def _save_row_thumb(self, e: dict):
+        self._save_picture(engine.entry_info(e), "thumbnail", "thumb_saved", button=self.sender())
+
+    def _load_more(self, tab: dict):
+        url, key, start = tab["url"], tab["key"], len(tab["entries"]) + 1
+        req = self.info_req
+
+        def done(rows):
+            if req == self.info_req:
+                self.picker.append(key, rows, len(rows) >= engine.CHANNEL_BATCH)
+
+        def failed(e):
+            if req == self.info_req:
+                self.picker.more_failed()
+                self.toasts.push(False, self.t("ch_more_failed"), self.t("try_again_moment"), "", self.t("close"),
+                                 lambda: None, PAGE_DOWNLOAD)
+        self._spawn(lambda: engine.fetch_more(self.tools, url, start), done, failed)
+
+    def save_thumb(self):
+        """Save the thumbnail of the video in the preview (in the background; a toast says where)."""
+        if self.info and not (self.summary or {}).get("playlist"):
+            self._save_picture(self.info, "thumbnail", "thumb_saved", self._custom_name() or None, self.pv_save_thumb)
 
     def _pv_state(self, key: str, error: bool = False):
         self.pv_retry.setVisible(error)  # only a failed preview offers to try again
         self.pv_save_thumb.setVisible(not error and key == "" and bool(self.info) and bool(
             engine.thumb_candidates(self.info)) and not (self.summary or {}).get("playlist"))
+        ch = (self.summary or {}).get("channel") if key == "" and not error else None
+        self.ch_links.setVisible(bool(ch))
+        if ch:
+            self.pv_save_avatar.setVisible(bool(ch.get("avatar")))
+            self.pv_save_banner.setVisible(bool(ch.get("banner")))
         self.pv_state.setProperty("key", key)
         self.pv_state.setProperty("error", error)
         self.pv_state.setText(self.t(key) if key else "")
@@ -1445,7 +1544,17 @@ class KutuWindow(QMainWindow):
         s = self.summary
         self.pv_title.setText(s["title"])
         sub = [s["uploader"], engine.fmt_duration(s["duration"])]
-        if s["playlist"]:
+        ch = s.get("channel")
+        self.pv_thumb.setFixedSize(99 if ch else 176, 99)  # a round avatar, or a 16:9 thumbnail
+        if ch:  # a channel: its name, avatar and banner, then its newest videos
+            self.pv_title.setText(ch["name"])
+            sub = [ch["handle"]]
+            self.picker.set_channel(ch["tabs"], self.t)
+            self.picker.show()
+            if ch.get("banner_small"):
+                self._spawn(lambda: http_bytes(ch["banner_small"]),
+                            lambda data: req == self.info_req and self.ch_banner.set_image(data))
+        elif s["playlist"]:
             sub = [self.t("playlist", n=s["count"])]
             self.picker.set_entries(s["entries"], self.t)
             self.picker.show()
@@ -1465,9 +1574,10 @@ class KutuWindow(QMainWindow):
         if getattr(self, "_start_when_ready", "") == url:  # Enter was pressed while it was loading
             self._start_when_ready = ""
             self.start_download()
-        if s["thumb"]:
+        thumb = (ch or {}).get("avatar_small") or (None if ch else s["thumb"])
+        if thumb:
             # download + shrink off the UI thread (a full-size WebP took ~50 ms to decode in it)
-            self._spawn(lambda: jpeg_thumb(http_bytes(s["thumb"]) or b"", 352, 198),
+            self._spawn(lambda: jpeg_thumb(http_bytes(thumb) or b"", 198 if ch else 352, 198),
                         lambda data: self._on_thumb(req, url, data))
 
     def _on_thumb(self, req: int, url: str, data: Optional[bytes]):
@@ -1483,7 +1593,8 @@ class KutuWindow(QMainWindow):
                     self._refresh_history()
         if req != self.info_req:
             return
-        pm = pixmap_from_bytes(data, 176, 99, 10)
+        ch = (self.summary or {}).get("channel")
+        pm = pixmap_from_bytes(data, 99, 99, 49) if ch else pixmap_from_bytes(data, 176, 99, 10)  # avatars are round
         if pm:
             self.thumb_bytes = data
             self.pv_thumb.setPixmap(pm)
@@ -1927,10 +2038,14 @@ class KutuWindow(QMainWindow):
         if not engine.looks_like_url(url):
             return "bad_url_short"
         if self.info is not None and self.info_url == url:
+            if (self.summary or {}).get("playlist") and not self.picker.selected():
+                return "pl_tick_some" if self.picker.has_videos() else "pl_no_videos"
             return ""
         if self.info_url == url and self.pv_state.property("error"):
             return "dl_cant"
-        return "dl_when_ready" if getattr(self, "_start_when_ready", "") == url else "dl_fetching"
+        if getattr(self, "_start_when_ready", "") == url:
+            return "dl_when_ready"
+        return "dl_fetching_channel" if engine.is_channel_url(url) else "dl_fetching"
 
     def _needs_reencode(self) -> bool:
         """Edit-friendly + a resolution YouTube only serves as VP9/AV1 = a long H.264 encode. Say so up front."""
@@ -1978,7 +2093,8 @@ class KutuWindow(QMainWindow):
             items = self.picker.selected()
             if not items:
                 return
-            out = out / engine.safe_name(title or "Playlist", 80)  # playlists get their own folder
+            ch = (self.summary or {}).get("channel")
+            out = out / engine.safe_name((ch or {}).get("name") or title or "Playlist", 80)  # their own folder
             info = None
         cut, cut_err, _ = self._dl_cut()
         if cut_err:
@@ -2161,7 +2277,7 @@ class KutuWindow(QMainWindow):
 
     def _choices_for(self, f: dict) -> list:
         """Formats for one file's menu: its own kind first, then a separator and the rest (e.g. video → audio)."""
-        out = []
+        out = ["frame"] if f["kind"] == "video" else []  # one frame of it as a PNG
         for group, fmts in engine.FORMAT_GROUPS:
             ok = [x for x in fmts if self._fits(f, x)]
             if ok:
@@ -2209,6 +2325,8 @@ class KutuWindow(QMainWindow):
         files, sup = self.files, self._supported()
         self.drop.clear_btn.setVisible(bool(files))
         self.drop.clear_btn.setToolTip(t("cv_clear_all"))
+        self.cv_tip.setText(t("cv_tip_frame"))
+        self.cv_tip.setVisible(not files)
         self.drop.setMinimumHeight(84 if files else 150)  # with a list below, the drop zone steps back
         if not files:
             self.drop.title.setText(t("drop_hint"))
@@ -2234,8 +2352,9 @@ class KutuWindow(QMainWindow):
         gifs = [f for f in sup if f["fmt"] == "gif"]
         self.gif_row.setVisible(bool(gifs))
         self.gif_tip.setText(t("gif_tip") + ("  " + t("gif_tip_all") if len(gifs) > 1 else ""))
-        self.fs_field.setVisible(any(f["kind"] != "image" for f in sup))
+        self.fs_field.setVisible(any(f["kind"] != "image" and f["fmt"] != "frame" for f in sup))
         self._update_cv_button()
+        self._want_frames()
 
     def _refresh_drop(self):  # old name, still used by retranslate/open_convert
         self._refresh_cv()
@@ -2256,15 +2375,54 @@ class KutuWindow(QMainWindow):
         if keyboard:  # Enter on a format, then Enter again converts
             (self.gif_width if fmt == "gif" else self.cv_btn).setFocus(Qt.TabFocusReason)
 
+    def _frame_edited(self, f: dict):
+        self._update_cv_button()
+        self._frame_timer.start()
+
+    def _file_frame(self, f: dict) -> tuple:
+        """(seconds or None, error key or None) for a 'PNG frame' file's time box. Empty = the first frame."""
+        if f["fmt"] != "frame":
+            return None, None
+        try:
+            at = engine.parse_time(f.get("frame_at", "")) or 0.0
+        except ValueError:
+            return None, "err_cut_time"
+        if f.get("dur") and at >= f["dur"]:
+            return None, "err_frame_late"
+        return at, None
+
+    def _want_frames(self):
+        """Fetch the preview of each PNG frame whose time changed (in the background)."""
+        if not self.tools.ffmpeg:
+            return
+        for f in self._supported():
+            at, err = self._file_frame(f)
+            if at is None or err:
+                continue
+            key = (str(f["path"]), round(at, 3))
+            if f.get("frame_pv_at") == key:
+                continue
+            f["frame_pv_at"] = key
+
+            def got(data, f=f, key=key):
+                if f.get("frame_pv_at") != key or not data:
+                    return  # a newer time was typed meanwhile
+                f["frame_pv"], f["frame_pv_for"] = data, key
+                for row in self.file_list.rows:
+                    if row.f is f:
+                        row.set_frame_preview(data)
+            self._spawn(lambda p=f["path"], at=at: engine.frame_jpeg(self.tools, p, at), got)
+
     def _cv_sig(self) -> tuple:
-        return (tuple((str(f["path"]), f["fmt"], bool(f.get("cut_open")), f.get("cut_from", ""), f.get("cut_to", ""))
+        return (tuple((str(f["path"]), f["fmt"], bool(f.get("cut_open")), f.get("cut_from", ""), f.get("cut_to", ""),
+                       f.get("frame_at", ""))
                       for f in self.files),
                 self.file_speed.currentData(), self.gif_width.currentData(), self.gif_fps.currentData(),
                 self.cv_fit.value())
 
     def _file_cut(self, f: dict) -> tuple:
         """(cut or None, error key or None, which box is wrong) for one file's ✂ fields."""
-        if not f.get("cut_open") or f["kind"] not in ("video", "audio"):
+        if not f.get("cut_open") or f["kind"] not in ("video", "audio") or f["fmt"] == "frame":
             return None, None, ""
         try:
             a = engine.parse_time(f.get("cut_from", ""))
@@ -2317,6 +2475,12 @@ class KutuWindow(QMainWindow):
                 rows[id(f)].set_cut_error(which if err else "")
             if err and broken is None:
                 broken = (f, err)
+            if f["fmt"] == "frame":
+                _at, ferr = self._file_frame(f)
+                if id(f) in rows:
+                    rows[id(f)].set_frame_error(bool(ferr))
+                if ferr and broken is None:
+                    broken = (f, ferr)
         sp = self.file_speed.currentData()
         # size limit: only for formats that can be aimed (not GIF, WAV, FLAC or images)
         fits = [f for f in sup if f["fmt"] in engine.FIT_FORMATS]
@@ -2373,12 +2537,16 @@ class KutuWindow(QMainWindow):
             bits = [name]
             if cut:
                 bits.append("✂ " + self._cut_label(cut, f["dur"]))
-            if kind != "image" and sp != 1.0:
+            if fmt == "frame":
+                bits.append(t("cv_frame_when", at=engine.clock(self._file_frame(f)[0])))
+            elif kind != "image" and sp != 1.0:
                 bits.append(f"{sp:g}×")
             length = f["dur"]
             if cut and f["dur"]:
                 length = (cut[1] if cut[1] is not None else f["dur"]) - cut[0]
-            if fmt == "gif":
+            if fmt == "frame":
+                main = t("cv_frame_go")
+            elif fmt == "gif":
                 w, fps = self.gif_width.currentData(), self.gif_fps.currentData()
                 bits += [f"{w}px" if w else t("gif_original"), f"{fps} fps"]
                 main = t("gif_make")
@@ -2401,7 +2569,7 @@ class KutuWindow(QMainWindow):
             counts: dict[str, int] = {}
             for f in sup:
                 counts[f["fmt"]] = counts.get(f["fmt"], 0) + 1
-            bits = [f"{n} → {fmt.upper()}" for fmt, n in counts.items()]
+            bits = [f"{n} → {t('cv_frame') if fmt == 'frame' else fmt.upper()}" for fmt, n in counts.items()]
             if sp != 1.0 and any(f["kind"] != "image" for f in sup):
                 bits.append(f"{sp:g}×")
             main = t("cv_go_many", n=len(sup))
@@ -2437,6 +2605,9 @@ class KutuWindow(QMainWindow):
                 self.cv_status.flash(err)
                 return
             cuts[id(f)] = cut
+            if self._file_frame(f)[1]:
+                self.cv_status.flash(self._file_frame(f)[1])
+                return
         if any(f["kind"] != "image" for f in sup) and self.tools.missing():
             self.go(PAGE_SETUP)
             return
@@ -2474,6 +2645,8 @@ class KutuWindow(QMainWindow):
     def _cv_job_sig(self, f: dict, cut: Optional[tuple], fit_mb: Optional[float]) -> tuple:
         """Exactly the signature start_convert/start_gif give the job (so 'already running' can be shown)."""
         sp = self.file_speed.currentData()
+        if f["fmt"] == "frame":
+            return ("frame", str(f["path"]), self._file_frame(f)[0])
         if f["fmt"] == "gif":
             start, end = cut or (None, None)
             return ("gif", str(f["path"]), self.gif_width.currentData(), self.gif_fps.currentData(), start, end, sp)
@@ -2486,6 +2659,12 @@ class KutuWindow(QMainWindow):
         sp = self.file_speed.currentData() if kind != "image" else 1.0
         thumb = f.get("frame")  # made in the background when the file was added
         entry = dict(kind="convert", title=src.name, source=str(src), quality="", speed=sp, format=fmt)
+        at = None
+        if fmt == "frame":  # one PNG: no speed, the frame itself as the history picture
+            at, sp = self._file_frame(f)[0], 1.0
+            if f.get("frame_pv_for") == (str(src), round(at, 3)):  # the preview shows this very frame
+                thumb = f["frame_pv"]
+            entry.update(format="png", speed=1.0, quality=engine.clock(at))
         if cut:
             entry["cut"] = self._cut_label(cut, f["dur"])
         if fit_mb:
@@ -2493,7 +2672,8 @@ class KutuWindow(QMainWindow):
         if batch:
             entry["batch"] = batch
         return self.run_job(self.cv_status,
-                            lambda r: engine.convert_file(r, self.tools, src, fmt, out, sp, cut, fit_mb, force),
+                            lambda r: engine.convert_file(r, self.tools, src, fmt, out, sp, cut, fit_mb, force,
+                                                          frame_at=at or 0.0),
                             entry, thumb, self._cv_job_sig(f, cut, fit_mb), warn_on=self.cv_btn)
 
     def start_gif(self, f: dict, cut: Optional[tuple], batch: Optional[str] = None) -> bool:

@@ -78,13 +78,57 @@ def media() -> Path:
     ff = _ffmpeg()
     for name, (inp, out) in MEDIA_SPECS.items():
         if not (MEDIA / name).is_file():
-            tmp = MEDIA / ("tmp_" + name)
+            # tests run side by side: each runner makes its own copy, the first one to finish wins
+            tmp = MEDIA / f"tmp_{os.getpid()}_{name}"
             subprocess.run([ff, "-y", "-v", "error", *inp, *out, str(tmp)], check=True)
-            tmp.replace(MEDIA / name)
-    for name, html in PLAYLISTS.items():
-        (MEDIA / name).write_text(html, encoding="utf-8")
-    (MEDIA / "dub.en.srt").write_bytes(SUBS.encode("utf-8"))
+            _settle_file(tmp, MEDIA / name)
+    for name, text in [*PLAYLISTS.items(), ("dub.en.srt", SUBS)]:
+        if not (MEDIA / name).is_file() or (MEDIA / name).read_text(encoding="utf-8") != text:
+            tmp = MEDIA / f"tmp_{os.getpid()}_{name}"
+            tmp.write_bytes(text.encode("utf-8"))
+            _settle_file(tmp, MEDIA / name)
     return MEDIA
+
+
+def _settle_file(tmp: Path, dest: Path):
+    """Move a finished file into place. If another runner got there first (and may be serving it), keep theirs."""
+    try:
+        tmp.replace(dest)
+    except OSError:
+        if not dest.is_file():
+            raise
+        tmp.unlink(missing_ok=True)
+
+
+_INFO_CACHE: dict = {}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def remember_test_info():
+    """yt-dlp.exe takes ~2 s just to start, and the tests preview the same few test files hundreds of times.
+    The first preview of each test link (and its answer, or its error) is real; later ones get a copy of it.
+    Only links on the local test server; a test that swaps fetch_info for its own fake isn't affected."""
+    import copy
+
+    from kutu_app import engine
+    real = engine.fetch_info
+
+    def fetch_info(tools, url, register=lambda p: None, items=None):
+        if not str(url).startswith("http://127.0.0.1:"):
+            return real(tools, url, register, items)
+        key = (url, items)
+        if key not in _INFO_CACHE:
+            try:
+                _INFO_CACHE[key] = (True, real(tools, url, register, items))
+            except engine.KutuError as e:
+                _INFO_CACHE[key] = (False, e)
+        ok, value = _INFO_CACHE[key]
+        if not ok:
+            raise engine.KutuError(value.key, value.detail)
+        return dict(copy.deepcopy(value), _kutu_fetched=time.time())
+    engine.fetch_info = fetch_info
+    yield
+    engine.fetch_info = real
 
 
 @pytest.fixture(scope="session")

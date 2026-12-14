@@ -1,9 +1,10 @@
 """The Download page: preview, button states, cutting, size limits, the 'downloaded already' logic."""
+import json
 from pathlib import Path
 
 import pytest
 
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QPushButton
 
 from kutu_app import engine
 
@@ -421,3 +422,152 @@ def test_save_thumbnail_from_the_preview(window, pump, server, monkeypatch, tmp_
     pump(0.3)
     titles = [l.text() for t in w.toasts.visible() for l in t.findChildren(QLabel)]
     assert w.t("thumb_saved") in titles and "Hook frame.jpg" in titles
+
+
+# ---------------------------------------------------------------- channels
+def test_channel_link(window, pump, server, monkeypatch, tmp_path, idle):
+    from tests.test_engine import channel_info
+    w = window
+    w.outdir = str(tmp_path)
+    info = channel_info(server)
+    monkeypatch.setattr(engine, "fetch_info", lambda *a, **k: json.loads(json.dumps(info)))
+    w.open_download("video")
+    pump()
+    w.url.setText("https://www.youtube.com/@testchannel")
+    assert pump(15, lambda: w.info is not None)
+    assert pump(10, lambda: w.ch_banner.isVisible()), "the banner shows above"
+    p = w.picker
+    assert w.pv_title.text() == "Test Channel" and "@testchannel" in w.pv_sub.text()
+    assert w.ch_links.isVisible() and w.pv_save_thumb.isHidden() and w.name_box.isHidden()
+    assert p.tabs_seg and list(p.tabs_seg.btns) == ["videos", "shorts"]
+    assert p.selected() == [] and not w.dl_btn.isEnabled(), "nothing ticked yet"
+    assert w.t("pl_tick_some") in w.dl_btn.main.text()
+    assert pump(10, lambda: all(l.pixmap() and not l.pixmap().isNull()
+                                for ls in p._labels.values() for l in ls)), "row thumbnails load"
+
+    # tick one video, one Short: both count
+    p.boxes[0][1].setChecked(True)
+    p.tabs_seg.set("shorts", emit=True)
+    pump()
+    assert len(p.boxes) == 3
+    p.boxes[1][1].setChecked(True)
+    assert p.selected() == [f"{server}/odd_size.mp4", f"{server}/clip_b.mp4"]
+    assert w.dl_btn.isEnabled() and "2" in w.dl_btn.main.text()
+
+    # more videos
+    p.tabs_seg.set("videos", emit=True)
+    pump()
+    assert p.more_btn.isVisible()
+    asked = {}
+
+    def more(tools, url, start, register=None):
+        asked.update(url=url, start=start)
+        return [{"index": start, "id": "old1", "title": "An older video", "url": f"{server}/clip_b.mp4",
+                 "duration": 5, "thumb": None, "thumbnails": [], "available": True, "checked": False}]
+    monkeypatch.setattr(engine, "fetch_more", more)
+    p.more_btn.click()
+    assert pump(10, lambda: len(p.boxes) == engine.CHANNEL_BATCH + 1)
+    assert asked == {"url": "https://www.youtube.com/@testchannel/videos", "start": engine.CHANNEL_BATCH + 1}
+    assert p.more_btn.isHidden(), "a short batch means that was the last"
+    assert p.boxes[0][1].isChecked(), "ticks survive"
+
+    # save the avatar and a row's thumbnail
+    w.pv_save_avatar.click()
+    assert pump(10, lambda: (tmp_path / "Images" / "Test Channel [avatar].jpg").exists())
+    [b for b in p.findChildren(QPushButton) if b.property("thumbBtn")][1].click()
+    assert pump(10, lambda: (tmp_path / "Images" / "Video number 1 [thumbnail].jpg").exists())
+
+    # download the two ticked ones into a folder named after the channel
+    w.dl_btn.click()
+    idle(w)
+    got = sorted((tmp_path / "Videos" / "Test Channel").glob("*.mp4"))
+    assert len(got) == 2, list(tmp_path.rglob("*"))
+
+    # a title opens that video on its own
+    [b for b in p.findChildren(QPushButton) if b.objectName() == "rowLink"][1].click()
+    assert w.url.text() == f"{server}/clip_b.mp4"
+
+
+def test_channel_tip_only_while_the_field_is_empty(window, pump, server):
+    w = window
+    w.open_download("video")
+    pump()
+    assert w.url_tip.isVisible() and "channel" in w.url_tip.text()
+    w.url.setText(f"{server}/clip_b.mp4")
+    pump()
+    assert w.url_tip.isHidden()
+    w.url.clear()
+    pump()
+    assert w.url_tip.isVisible()
+
+
+def _yt_playlist(server, n):
+    pic = f"{server}/transparent.webp"
+    return {"_type": "playlist", "id": "PL1", "title": "Big list", "entries": [
+        {"_type": "url", "id": f"v{i}", "title": f"Clip {i}", "url": f"{server}/clip_b.mp4", "duration": 5,
+         "thumbnails": [{"url": f"{pic}?{i}", "width": 336, "height": 188}]} for i in range(n)]}
+
+
+def test_playlist_rows_have_thumbnails_loaded_as_they_scroll(window, pump, server, monkeypatch, tmp_path):
+    w = window
+    w.outdir = str(tmp_path)
+    monkeypatch.setattr(engine, "fetch_info", lambda *a, **k: _yt_playlist(server, 120))
+    asked = []
+    real = w.picker.load_thumb
+    w.picker.load_thumb = lambda url, done: (asked.append(url), real(url, done))
+    w.open_download("video")
+    pump()
+    w.url.setText("https://www.youtube.com/playlist?list=PL1")
+    assert pump(15, lambda: w.info is not None)
+    p = w.picker
+    assert pump(10, lambda: asked and p._loading_thumbs == 0 and not p._queue)
+    assert 5 < len(asked) < 30, f"only the rows in view, not all 120 ({len(asked)})"
+    p.scroll.verticalScrollBar().setValue(p.scroll.verticalScrollBar().maximum())
+    assert pump(10, lambda: any(u.endswith("?119") for u in asked)), "the end loads when you scroll there"
+    btns = [b for b in p.findChildren(QPushButton) if b.property("thumbBtn")]
+    assert len(btns) == 120
+    btns[3].click()
+    assert pump(10, lambda: (tmp_path / "Images" / "Clip 3 [thumbnail].jpg").exists())
+
+
+def test_row_picture_saves_even_if_the_list_is_rebuilt(window, pump, server, monkeypatch, tmp_path):
+    from tests.test_engine import channel_info
+    w = window
+    w.outdir = str(tmp_path)
+    monkeypatch.setattr(engine, "fetch_info", lambda *a, **k: channel_info(server))
+    w.open_download("video")
+    pump()
+    w.url.setText("https://www.youtube.com/@testchannel")
+    assert pump(15, lambda: w.info is not None)
+    p = w.picker
+    [b for b in p.findChildren(QPushButton) if b.property("thumbBtn")][0].click()
+    p.tabs_seg.set("shorts", emit=True)  # the button that was clicked is deleted now
+    assert pump(10, lambda: (tmp_path / "Images" / "Video number 0 [thumbnail].jpg").exists())
+    pump(0.3)
+
+
+def test_channel_with_no_videos(window, pump, server, monkeypatch):
+    from tests.test_engine import channel_info
+    info = channel_info(server)
+    for tab in info["entries"]:
+        tab["entries"] = []
+    monkeypatch.setattr(engine, "fetch_info", lambda *a, **k: info)
+    w = window
+    w.open_download("video")
+    pump()
+    w.url.setText("https://www.youtube.com/@testchannel")
+    assert pump(15, lambda: w.info is not None)
+    pump(0.2)
+    assert w.dl_btn.main.text() == w.t("pl_no_videos") and not w.dl_btn.isEnabled()
+
+
+def test_channel_link_says_channel_while_loading(window, pump, monkeypatch):
+    import time as _time
+    monkeypatch.setattr(engine, "fetch_info", lambda *a, **k: (_time.sleep(1.5), {"_type": "playlist", "entries": []})[1])
+    w = window
+    w.open_download("video")
+    pump()
+    w.url.setText("https://www.youtube.com/@testchannel")
+    pump(0.5)
+    assert w.dl_btn.main.text() == w.t("dl_fetching_channel")
+    pump(2)

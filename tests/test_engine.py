@@ -472,3 +472,90 @@ def test_no_cover_when_shrinking_to_a_size(run, tools, server, tmp_path):
     a, _ = run(lambda r: engine.download_audio(r, tools, info["webpage_url"], tmp_path, fmt="mp3", info=info,
                                                fit_mb=10))
     assert not has_cover(tools, v[0]) and not has_cover(tools, a[0])
+
+
+# ---------------------------------------------------------------- channels
+def channel_info(server) -> dict:
+    """Shaped like what yt-dlp returns for youtube.com/@name: the tabs nested, the newest videos in each."""
+    pic = f"{server}/transparent.webp"
+
+    def rows(n, prefix):
+        return [{"_type": "url", "id": f"{prefix}{i}", "title": f"{prefix.title()} number {i}", "duration": 60 + i,
+                 "url": f"{server}/clip_b.mp4" if i % 2 else f"{server}/odd_size.mp4",
+                 "thumbnails": [{"url": pic, "width": 336, "height": 188}]} for i in range(n)]
+    base = {"channel": "Test Channel", "channel_id": "UC123", "uploader_id": "@testchannel",
+            "thumbnails": [{"id": "0", "url": pic + "?banner-small", "width": 1060, "height": 175},
+                           {"id": "5", "url": pic + "?banner-big", "width": 2560, "height": 424},
+                           {"id": "7", "url": pic + "?avatar-900", "width": 900, "height": 900},
+                           {"id": "banner_uncropped", "url": pic + "?banner"},
+                           {"id": "avatar_uncropped", "url": pic + "?avatar"}]}
+    return dict(base, _type="playlist", id="@testchannel", title="Test Channel",
+                webpage_url="https://www.youtube.com/@testchannel", entries=[
+                    dict(base, _type="playlist", id="UC123", webpage_url="https://www.youtube.com/@testchannel/shorts",
+                         entries=rows(3, "short")),
+                    dict(base, _type="playlist", id="UC123", webpage_url="https://www.youtube.com/@testchannel/videos",
+                         entries=rows(engine.CHANNEL_BATCH, "video"))])
+
+
+def test_channel_links():
+    for url in ("https://www.youtube.com/@kurzgesagt", "youtube.com/@kurzgesagt/videos", "https://m.youtube.com/@a/shorts",
+                "https://www.youtube.com/channel/UCsXVk37bltHxD1rDPwtNM8Q", "https://www.youtube.com/c/Name/streams"):
+        assert engine.is_channel_url(url), url
+    for url in ("https://www.youtube.com/watch?v=abc", "https://www.youtube.com/playlist?list=PL1",
+                "https://www.youtube.com/@a/community", "https://vimeo.com/@someone"):
+        assert not engine.is_channel_url(url), url
+
+
+def test_channel_summary(server):
+    ch = engine.summarize(channel_info(server))["channel"]
+    assert (ch["name"], ch["handle"]) == ("Test Channel", "@testchannel")
+    assert ch["avatar"].endswith("?avatar") and ch["banner"].endswith("?banner"), "the full-size originals"
+    assert ch["avatar_small"].endswith("?avatar-900") and ch["banner_small"].endswith("?banner-small")
+    assert [t["key"] for t in ch["tabs"]] == ["videos", "shorts"], "Videos first, whatever order YouTube sends"
+    videos = ch["tabs"][0]
+    assert videos["more"] and not ch["tabs"][1]["more"], "a full batch means there may be more"
+    assert not any(e["checked"] for e in videos["entries"]), "nothing ticked: you pick what you want"
+    assert videos["entries"][0]["thumb"].startswith(server) and videos["url"].endswith("/videos")
+    playlist = {"_type": "playlist", "id": "PL1", "channel_id": "UC123", "title": "Mix", "entries": []}
+    assert engine.summarize(playlist)["channel"] is None, "an ordinary playlist isn't a channel"
+
+
+def test_channel_rows_offer_the_big_thumbnail():
+    e = engine.channel_entries([{"id": "dQw4w9WgXcQ", "title": "A", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                                 "thumbnails": [{"url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg", "width": 336,
+                                                 "height": 188}]}])[0]
+    assert engine.thumb_candidates(engine.entry_info(e))[0].endswith("/maxresdefault.jpg")
+
+
+def test_load_more_numbers_on(monkeypatch, server):
+    seen = {}
+
+    def fake(tools, url, register=None, items=None):
+        seen["items"] = items
+        return {"entries": [{"id": "x1", "title": "Older one", "url": f"{server}/clip_b.mp4"}]}
+    monkeypatch.setattr(engine, "fetch_info", fake)
+    rows = engine.fetch_more(None, "https://www.youtube.com/@a/videos", 31)
+    assert seen["items"] == (31, 60) and rows[0]["index"] == 31 and rows[0]["title"] == "Older one"
+
+
+def test_download_videos_picked_from_a_channel(run, tools, server, tmp_path):
+    """Picked by link, not position: a new upload would shift the positions."""
+    links = [f"{server}/clip_b.mp4", f"{server}/odd_size.mp4"]
+    files, _ = run(lambda r: engine.download_video(r, tools, "https://www.youtube.com/@testchannel", tmp_path,
+                                                   items=links))
+    assert len(files) == 2 and all(f.suffix == ".mp4" for f in files)
+
+
+# ---------------------------------------------------------------- one frame as PNG
+def test_save_frame(run, tools, media, tmp_path):
+    from PIL import Image, ImageChops
+    src = media / "long_h264.mp4"
+    a, _ = run(lambda r: engine.convert_file(r, tools, src, "frame", tmp_path, frame_at=5))
+    b, _ = run(lambda r: engine.convert_file(r, tools, src, "frame", tmp_path, frame_at=30.5))
+    assert a[0].name == "long_h264 [frame 0m05s].png" and b[0].name == "long_h264 [frame 0m30s].png"
+    with Image.open(a[0]) as x, Image.open(b[0]) as y:
+        assert x.format == "PNG" and x.size == (1280, 720), "full size, lossless"
+        assert ImageChops.difference(x.convert("RGB"), y.convert("RGB")).getbbox(), "a different moment"
+    with pytest.raises(engine.KutuError) as e:
+        run(lambda r: engine.convert_file(r, tools, src, "frame", tmp_path, frame_at=600), expect_error=True)
+    assert e.value.key == "err_frame_late"

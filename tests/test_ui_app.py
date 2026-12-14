@@ -339,3 +339,17 @@ def test_clear_only_shows_when_there_is_something_to_clear(window, pump):
     w._refresh_history()
     pump()
     assert w.clear_btn.isHidden()
+
+
+def test_long_download_folders_are_shortened_in_the_footer():
+    """A long folder (OneDrive work folders) would make the whole window wider; the tooltip has it all."""
+    from pathlib import Path
+    from kutu_app.ui import KutuWindow
+    home = str(Path.home())
+    short = KutuWindow._short_path
+    assert short(home + r"\Downloads\Kutu") == r"~\Downloads\Kutu"
+    assert short(r"D:\Kutu") == r"D:\Kutu"
+    assert short(home + r"\OneDrive - Company Name Ltd\Belgeler\Videolar\Kutu indirmeleri") == \
+        r"~\…\Belgeler\Videolar\Kutu indirmeleri"
+    assert short(r"\\server\share\a very long folder name that goes on\Kutu") == r"\\server\…\Kutu"
+    assert len(short(home + "\\" + "x" * 80 + r"\Kutu")) <= 40 + len("Kutu")

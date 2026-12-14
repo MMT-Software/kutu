@@ -142,6 +142,10 @@ QPushButton#ghost:hover {{ color: {TEXT}; }}
 QPushButton#link {{ color: {MUTED}; padding: 2px 2px; }}
 QPushButton#link:hover {{ color: {ACCENT_HI}; }}
 QPushButton#link:disabled {{ color: {FAINT}; }}
+QPushButton#rowLink {{ color: {TEXT}; background: transparent; border: none; padding: 2px 0; text-align: left; }}
+QPushButton#rowLink:hover {{ color: {ACCENT_HI}; }}
+QPushButton#rowIcon {{ background: transparent; border: none; border-radius: 7px; padding: 0; }}
+QPushButton#rowIcon:hover {{ background: {RAISED_HI}; }}
 QPushButton#supportLink {{ color: {SUBTLE}; background: transparent; border: none; padding: 2px 8px; font-size: 9pt; }}
 QPushButton#supportLink:hover {{ color: {ACCENT_HI}; }}
 #updBar {{ background: rgba(255,159,28,0.08); border: 1px solid rgba(255,159,28,0.28); border-radius: 10px; }}

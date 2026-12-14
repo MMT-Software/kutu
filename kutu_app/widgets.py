@@ -10,7 +10,7 @@ from PySide6.QtCore import (Property, QEasingCurve, QObject, QPoint, QPropertyAn
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QLineEdit, QMenu, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPlainTextEdit,
+    QApplication, QBoxLayout, QCheckBox, QLayout, QComboBox, QDialog, QFrame, QLineEdit, QMenu, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPlainTextEdit,
     QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -127,6 +127,68 @@ class ElidedLabel(QLabel):
         sh = super().sizeHint()
         sh.setWidth(self.fontMetrics().horizontalAdvance(self._full) + 4)
         return sh
+
+
+class FlowLayout(QLayout):
+    """Buttons in a row that continue on the next line when the window is too narrow, like words in a sentence.
+    A plain row would push the page wider than the window and cut the last button off."""
+
+    def __init__(self, spacing: int = 8):
+        super().__init__()
+        self._items = []
+        self._gap = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, i):
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientations()
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._place(QRect(0, 0, width, 0), move=False)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._place(rect, move=True)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):  # as wide as the widest button: everything else can wrap
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        m = self.contentsMargins()
+        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    def _place(self, rect, move: bool) -> int:
+        m = self.contentsMargins()
+        area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        x, y, line = area.x(), area.y(), 0
+        for item in self._items:
+            if item.widget() and not item.widget().isVisibleTo(item.widget().parentWidget()):
+                continue
+            hint = item.sizeHint()
+            if x > area.x() and x + hint.width() > area.right() + 1:
+                x, y, line = area.x(), y + line + self._gap, 0
+            if move:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+            x += hint.width() + self._gap
+            line = max(line, hint.height())
+        return y + line - rect.y() + m.bottom()
 
 
 class Card(QFrame):
@@ -822,6 +884,8 @@ class FileRow(QFrame):
     remove_clicked = Signal(object)
     step = Signal(object, int)
     cut_changed = Signal(object)
+    frame_changed = Signal(object)   # the "Frame at" time was edited
+    FRAME_PV = (192, 108)
 
     def __init__(self, f: dict, t: Tr, choices: list):
         super().__init__()
@@ -849,7 +913,7 @@ class FileRow(QFrame):
                 if item is None:
                     self.combo.insertSeparator(self.combo.count())
                 else:
-                    self.combo.addItem(item.upper(), item)
+                    self.combo.addItem(t("cv_frame") if item == "frame" else item.upper(), item)
             i = self.combo.findData(f.get("fmt"))
             self.combo.setCurrentIndex(max(0, i))
         self.combo.setProperty("unset", f["kind"] is not None and not f.get("fmt"))
@@ -878,7 +942,7 @@ class FileRow(QFrame):
         lay.addLayout(texts, 1)
 
         self.cut_btn = None
-        if f["kind"] in ("video", "audio"):
+        if f["kind"] in ("video", "audio") and f.get("fmt") != "frame":  # a frame is one moment, nothing to cut
             self.cut_btn = icon_button("cut.svg", t("cut_btn_tip"))
             self.cut_btn.setCheckable(True)
             self.cut_btn.setChecked(bool(f.get("cut_open")))
@@ -920,9 +984,47 @@ class FileRow(QFrame):
             cp.addWidget(w)
         cp.addStretch(1)
         cp.addWidget(whole)
-        self.cut_panel.setVisible(bool(f.get("cut_open")))
+        self.cut_panel.setVisible(bool(f.get("cut_open")) and f.get("fmt") != "frame")
         outer.addWidget(self.cut_panel)
+
+        # PNG frame: "Frame at [ 1:23 ]" and that frame, so you see what you'll get before saving
+        self.frame_panel = QWidget()
+        fp = QHBoxLayout(self.frame_panel)
+        fp.setContentsMargins(140, 0, 0, 0)  # under the file name, like the cut fields
+        fp.setSpacing(16)
+        self.frame_pv = QLabel()
+        self.frame_pv.setObjectName("hthumb")
+        self.frame_pv.setFixedSize(*self.FRAME_PV)
+        self.frame_pv.setAlignment(Qt.AlignCenter)
+        fp.addWidget(self.frame_pv)
+        side = QVBoxLayout()
+        side.setSpacing(6)
+        lab = muted()
+        lab.setText(t("cv_frame_at"))
+        self.frame_at = QLineEdit()
+        self.frame_at.setObjectName("cutField")
+        self.frame_at.setFixedWidth(96)
+        self.frame_at.setPlaceholderText("0:00")
+        self.frame_at.setText(f.get("frame_at", ""))
+        speak(self.frame_at, t("cv_frame_at"), t("cut_tip"))
+        self.frame_at.textChanged.connect(self._frame_edited)
+        tip = muted()
+        tip.setObjectName("tiny")
+        tip.setWordWrap(True)
+        tip.setText(t("cv_frame_tip"))
+        tip.setFixedWidth(260)
+        side.addStretch(1)
+        side.addWidget(lab)
+        side.addWidget(self.frame_at)
+        side.addWidget(tip)
+        side.addStretch(1)
+        fp.addLayout(side)
+        fp.addStretch(1)
+        self.frame_panel.setVisible(f.get("fmt") == "frame")
+        outer.addWidget(self.frame_panel)
         self.refresh_info()
+        if f.get("frame_pv"):
+            self.set_frame_preview(f["frame_pv"])
 
     def refresh_info(self):
         """Picture, length and the 'to' hint: filled in once the background probe is back."""
@@ -948,6 +1050,19 @@ class FileRow(QFrame):
         if on:
             self.cut_from.setFocus(Qt.TabFocusReason)
         self.cut_changed.emit(self)
+
+    def _frame_edited(self, text: str):
+        self.f["frame_at"] = text
+        self.frame_changed.emit(self)
+
+    def set_frame_preview(self, data: Optional[bytes]):
+        pm = pixmap_from_bytes(data, *self.FRAME_PV, 8) if data else None
+        if pm:
+            self.frame_pv.setPixmap(pm)
+
+    def set_frame_error(self, bad: bool):
+        self.frame_at.setProperty("bad", bad)
+        repolish(self.frame_at)
 
     def _cut_edited(self, key: str, text: str):
         self.f[key] = text
@@ -977,6 +1092,7 @@ class FileList(QWidget):
     format_picked = Signal(object, object)   # file dict, fmt
     remove_clicked = Signal(object)           # file dict
     cut_changed = Signal(object)              # file dict
+    frame_changed = Signal(object)            # file dict
     exit_up = Signal()
     exit_down = Signal()
 
@@ -1002,6 +1118,7 @@ class FileList(QWidget):
             r.remove_clicked.connect(lambda row: self.remove_clicked.emit(row.f))
             r.step.connect(self._step)
             r.cut_changed.connect(lambda row: self.cut_changed.emit(row.f))
+            r.frame_changed.connect(lambda row: self.frame_changed.emit(row.f))
             self.v.addWidget(r)
             self.rows.append(r)
         self.setVisible(bool(files))
@@ -1027,9 +1144,55 @@ class FileList(QWidget):
             self.rows[i].setFocus(Qt.TabFocusReason)
 
 
+class Banner(QWidget):
+    """A channel's banner: fills the width, cropped to the middle like YouTube does, rounded corners."""
+
+    def __init__(self, height: int = 84):
+        super().__init__()
+        self.img: Optional[QImage] = None
+        self.setFixedHeight(height)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_image(self, data: Optional[bytes]):
+        img = QImage.fromData(data or b"")
+        if img.isNull() and data:
+            try:
+                from PIL import Image
+                with Image.open(io.BytesIO(data)) as im:
+                    buf = io.BytesIO()
+                    im.convert("RGB").save(buf, "PNG")
+                img = QImage.fromData(buf.getvalue())
+            except Exception:
+                img = QImage()
+        self.img = None if img.isNull() else img
+        self.setVisible(self.img is not None)
+        self.update()
+
+    def paintEvent(self, e):
+        if not self.img:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()), 10, 10)
+        p.setClipPath(path)
+        W, H = self.width(), self.height()
+        scale = max(W / self.img.width(), H / self.img.height())
+        w, h = self.img.width() * scale, self.img.height() * scale
+        p.drawImage(QRectF((W - w) / 2, (H - h) / 2, w, h), self.img)
+        p.end()
+
+
 class PlaylistPicker(QFrame):
-    """Every video in the playlist with a checkbox: pick one, all, or all-but-some."""
+    """Every video in the playlist with a checkbox: pick one, all, or all-but-some. Rows can show their
+    thumbnail with a button to save it. For a channel: Videos / Shorts / Live, more on request, nothing
+    ticked at first, and a click on a title opens that video on its own."""
     changed = Signal()
+    thumb_clicked = Signal(dict)   # save this row's thumbnail
+    open_clicked = Signal(dict)    # channel: open this video on its own
+    more_clicked = Signal(dict)    # channel: load the next batch of this tab
+    THUMB = (64, 36)
 
     def __init__(self):
         super().__init__()
@@ -1038,6 +1201,10 @@ class PlaylistPicker(QFrame):
         v.setContentsMargins(12, 10, 12, 10)
         v.setSpacing(6)
         head = QHBoxLayout()
+        self.tabs_seg: Optional[Segmented] = None
+        self.tabs_slot = QHBoxLayout()
+        self.tabs_slot.setContentsMargins(0, 0, 0, 0)
+        head.addLayout(self.tabs_slot)
         self.count = QLabel()
         self.count.setObjectName("htitle")
         self.all_btn = QPushButton()
@@ -1065,59 +1232,245 @@ class PlaylistPicker(QFrame):
         self.rows.setSpacing(2)
         self.scroll.setWidget(inner)
         v.addWidget(self.scroll)
+        self.more_btn = QPushButton()
+        self.more_btn.setObjectName("link")
+        self.more_btn.setCursor(Qt.PointingHandCursor)
+        self.more_btn.clicked.connect(self._more)
+        self.more_btn.hide()
+        v.addWidget(self.more_btn, 0, Qt.AlignHCenter)
         self.boxes: list[tuple[int, QCheckBox]] = []
+        self.entries: list[dict] = []
         self.t: Optional[Tr] = None
+        self.channel_tabs: list[dict] = []   # channel: [{key, url, entries, more}]
+        self.tab = ""
+        self.loading = ""   # the tab whose next batch is on its way
+        self.scroll.verticalScrollBar().valueChanged.connect(lambda _v: self._load_visible())
+        self._pics: list[tuple[str, QLabel]] = []  # row thumbnails, in list order (loaded as they scroll in)
+        self._row_h = 27
+        # load_thumb(url, done) fetches a small picture in the background and calls done(bytes or None)
+        self.load_thumb: Optional[Callable[[str, Callable], None]] = None
+        self._pix: dict[str, QPixmap] = {}
+        self._labels: dict[str, list[QLabel]] = {}
+        self._queue: list[str] = []
+        self._loading_thumbs = 0
+        self._gen = 0
 
+    # ------------------------------------------------------------ filling
     def set_entries(self, entries: list[dict], t: Tr):
+        """An ordinary playlist."""
+        self.channel_tabs, self.tab = [], ""
+        self._set_tabs([], t)
+        self._fill(entries, t)
+
+    def set_channel(self, tabs: list[dict], t: Tr):
+        self.channel_tabs = tabs
+        self.tab = tabs[0]["key"] if tabs else ""
+        self._set_tabs([x["key"] for x in tabs], t)
+        self._fill(self._tab()["entries"] if tabs else [], t)
+
+    def append(self, tab_key: str, rows: list[dict], more: bool):
+        """The next batch of a channel tab arrived."""
+        if self.loading == tab_key:
+            self.loading = ""
+        for x in self.channel_tabs:
+            if x["key"] == tab_key:
+                seen = {e.get("id") for e in x["entries"]}
+                x["entries"] += [r for r in rows if r.get("id") not in seen]
+                x["more"] = more and bool(rows)
+        if tab_key == self.tab:
+            keep = self.scroll.verticalScrollBar().value()
+            self._fill(self._tab()["entries"], self.t)
+            QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(keep))
+        elif self.t:
+            self.retranslate(self.t)
+
+    def more_failed(self):
+        self.loading = ""
+        if self.t:
+            self.retranslate(self.t)
+
+    def _tab(self) -> dict:
+        return next((x for x in self.channel_tabs if x["key"] == self.tab), {"entries": [], "more": False})
+
+    def _set_tabs(self, keys: list[str], t: Tr):
+        if self.tabs_seg:
+            self.tabs_seg.hide()
+            self.tabs_seg.setParent(None)
+            self.tabs_seg.deleteLater()
+            self.tabs_seg = None
+        if len(keys) > 1:  # only the tabs the channel has, and only if there's a choice
+            self.tabs_seg = Segmented(keys)
+            self.tabs_seg.changed.connect(self._switch_tab)
+            self.tabs_slot.addWidget(self.tabs_seg)
+
+    def _switch_tab(self, key: str):
+        self.tab = key
+        self._fill(self._tab()["entries"], self.t)
+        self.scroll.verticalScrollBar().setValue(0)
+        self._load_visible()
+
+    def _fill(self, entries: list[dict], t: Tr):
         while self.rows.count():
             w = self.rows.takeAt(0).widget()
             if w:
                 w.hide()
                 w.setParent(None)
                 w.deleteLater()
-        self.boxes = []
+        self._gen += 1
+        self._labels, self._queue, self._pics = {}, [], []
+        self.boxes, self.entries = [], entries
+        channel = bool(self.channel_tabs)
+        thumbs = any(e.get("thumb") for e in entries)
         for e in entries:
             row = QWidget()
             h = QHBoxLayout(row)
             h.setContentsMargins(4, 2, 4, 2)
+            h.setSpacing(8)
             title = e["title"] if len(e["title"]) <= 95 else e["title"][:93] + "…"
-            cb = QCheckBox(f"{e['index']}.  {title}")
+            cb = QCheckBox("" if channel else f"{e['index']}.  {title}")
             cb.setToolTip(e["title"])
-            cb.setChecked(e["available"])
+            cb.setAccessibleName(e["title"])  # a channel's title is the link next to it
+            cb.setChecked(e.get("checked", e["available"]) and e["available"])
             cb.setEnabled(e["available"])
-            cb.toggled.connect(lambda _=False: self._changed())
-            h.addWidget(cb, 1)
+            cb.toggled.connect(lambda on, e=e: self._toggled(e, on))
+            h.addWidget(cb, 0 if channel else 1)
+            if thumbs:
+                pic = QLabel()
+                pic.setObjectName("hthumb")
+                pic.setFixedSize(*self.THUMB)
+                if e.get("thumb"):
+                    self._pics.append((e["thumb"], pic))
+                else:
+                    self._pics.append(("", pic))
+                h.addWidget(pic)
+            if channel:  # the title opens that video on its own (cut, subtitles, custom name)
+                link = QPushButton(title)
+                link.setObjectName("rowLink")
+                link.setCursor(Qt.PointingHandCursor)
+                link.setToolTip(e["title"])
+                link.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                link.clicked.connect(lambda _=False, e=e: self.open_clicked.emit(e))
+                h.addWidget(link, 1)
             d = muted()
             d.setText(engine.fmt_duration(e.get("duration")))
             h.addWidget(d)
+            if e.get("thumb") or e.get("thumbnails") or channel:
+                b = QPushButton()
+                b.setObjectName("rowIcon")
+                b.setCursor(Qt.PointingHandCursor)
+                b.setIcon(QIcon(asset("image.svg")))
+                b.setIconSize(QSize(16, 16))
+                b.setFixedSize(28, 28)
+                b.clicked.connect(lambda _=False, e=e: self.thumb_clicked.emit(e))
+                b.setProperty("thumbBtn", True)
+                b.setToolTip(t("thumb_save"))
+                b.setAccessibleName(t("thumb_save"))
+                h.addWidget(b)
             self.rows.addWidget(row)
             self.boxes.append((e["index"], cb))
         self.rows.addStretch(1)
-        self.scroll.setFixedHeight(min(220, 8 + 27 * max(1, len(entries))))  # short lists stay short
+        self._row_h = row_h = 42 if thumbs else 27
+        self.scroll.setFixedHeight(min(300 if thumbs else 220, 8 + row_h * max(1, len(entries))))
         self.retranslate(t)
+        QTimer.singleShot(0, self._load_visible)
+
+    # ------------------------------------------------------------ row thumbnails (4 at a time)
+    def _load_visible(self):
+        """Only the rows you can see (and a few more): a 2000-video playlist doesn't fetch 2000 pictures."""
+        if not self._pics:
+            return
+        top = self.scroll.verticalScrollBar().value()
+        first = max(0, top // self._row_h - 2)
+        last = (top + self.scroll.viewport().height()) // self._row_h + 8
+        for url, label in self._pics[first:last]:
+            if url and not label.property("asked"):
+                label.setProperty("asked", True)
+                self._want(url, label)
+
+    def _want(self, url: str, label: QLabel):
+        if url in self._pix:
+            label.setPixmap(self._pix[url])
+            return
+        self._labels.setdefault(url, []).append(label)
+        if url not in self._queue:
+            self._queue.append(url)
+        self._pump()
+
+    def _pump(self):
+        while self.load_thumb and self._queue and self._loading_thumbs < 4:
+            url = self._queue.pop(0)
+            self._loading_thumbs += 1
+            self.load_thumb(url, lambda data, url=url, gen=self._gen: self._got(url, data, gen))
+
+    def _got(self, url: str, data: Optional[bytes], gen: int):
+        self._loading_thumbs -= 1
+        pm = pixmap_from_bytes(data, *self.THUMB, 6) if data else None
+        if pm:
+            self._pix[url] = pm
+            if gen == self._gen:
+                for l in self._labels.get(url, []):
+                    l.setPixmap(pm)
+        self._pump()
+
+    # ------------------------------------------------------------ picking
+    def _toggled(self, e: dict, on: bool):
+        e["checked"] = on
+        self._changed()
 
     def _set_all(self, on: bool):
-        for _, cb in self.boxes:
+        for (_, cb), e in zip(self.boxes, self.entries):
             if cb.isEnabled():
                 cb.blockSignals(True)
                 cb.setChecked(on)
                 cb.blockSignals(False)
+                e["checked"] = on
         self._changed()
+
+    def _more(self):
+        if self.channel_tabs and not self.loading:
+            self.loading = self.tab
+            self.retranslate(self.t)
+            self.more_clicked.emit(self._tab())
 
     def _changed(self):
         if self.t:
-            self.retranslate(self.t)
+            self._count(self.t)  # just the number: a tick shouldn't walk through every row
         self.changed.emit()
 
-    def selected(self) -> list[int]:
+    def has_videos(self) -> bool:
+        """Anything at all to tick (a new channel or an emptied playlist has nothing)."""
+        if self.channel_tabs:
+            return any(e["available"] for x in self.channel_tabs for e in x["entries"])
+        return any(cb.isEnabled() for _, cb in self.boxes)
+
+    def selected(self) -> list:
+        """Playlist: the ticked positions. Channel: the links of the ticked videos, in every tab."""
+        if self.channel_tabs:
+            return [e["url"] for x in self.channel_tabs for e in x["entries"] if e.get("checked") and e["available"]]
         return [i for i, cb in self.boxes if cb.isChecked() and cb.isEnabled()]
+
+    def _count(self, t: Tr):
+        if self.channel_tabs:  # ticks can be in several tabs, so only how many
+            self.count.setText(t("ch_selected", n=len(self.selected())))
+        else:
+            avail = sum(1 for _, cb in self.boxes if cb.isEnabled())
+            self.count.setText(t("pl_selected", k=len(self.selected()), n=avail))
+        loading = self.loading == self.tab and bool(self.loading)
+        self.more_btn.setVisible(bool(self.channel_tabs) and bool(self._tab().get("more")))
+        self.more_btn.setEnabled(not loading)
+        self.more_btn.setText(t("ch_loading") if loading else t("ch_more", n=engine.CHANNEL_BATCH))
 
     def retranslate(self, t: Tr):
         self.t = t
-        avail = sum(1 for _, cb in self.boxes if cb.isEnabled())
-        self.count.setText(t("pl_selected", k=len(self.selected()), n=avail))
+        self._count(t)
         self.all_btn.setText(t("pl_all"))
         self.none_btn.setText(t("pl_none"))
+        if self.tabs_seg:
+            self.tabs_seg.set_texts({k: t("ch_" + k) for k in self.tabs_seg.btns})
+        for b in self.findChildren(QPushButton):
+            if b.property("thumbBtn"):
+                b.setToolTip(t("thumb_save"))
+                b.setAccessibleName(t("thumb_save"))
 
 
 # --------------------------------------------------------------------------- status panel

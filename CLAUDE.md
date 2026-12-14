@@ -12,8 +12,8 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
 
 - Repo: github.com/MMT-Software/kutu (moved from MMT-ElectriX/kutu on Dec 6, 2026; GitHub redirects the old name)
 - Website: mmt-software.github.io/kutu (English) and /kutu/tr/ (Turkish), served from `docs/`
-- Latest release: 1.0.2 (Dec 13, 2026: "Last 15 minutes" list no longer stops at 6, Convert opens AVIF and
-  more audio/video formats). Everything on `main` since then goes out with the next version.
+- Latest release: 2.0.0 (Dec 14, 2026: custom file names, audio dubs and subtitles, thumbnails and covers,
+  channel links, PNG frames). Everything on `main` since then goes out with the next version.
 
 ## Who does what
 
@@ -72,7 +72,8 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
   download, verify, update), `updater.py` (Kutu's own updates), `history.py`, `i18n.py`, `style.py`
   (stylesheet; Inter with the cv08 serifed capital I), `widgets.py`, `winenv.py`
 - `assets/`: icons, Inter font, `lang/*.json`
-- `tests/`: pytest. `run_tests.bat` or `python -m pytest`. About 200 tests; they also run on Linux in CI.
+- `tests/`: pytest. `run_tests.bat` or `python -m pytest`. About 290 tests, run side by side (pytest-xdist, ~2 min on his PC); they also run on Linux in CI.
+  Test links on the local test server get yt-dlp's answer once, then a copy (`remember_test_info` in conftest).
 - `scripts/build.py`: the one build recipe (PyInstaller onedir + Inno Setup). `build_exe.bat` calls it.
 - `installer/`: Inno Setup script and the Responsible use pages
 - `docs/`: the website (`index.html`, `tr/index.html`, `site/`) plus README images.
@@ -114,12 +115,15 @@ Turkish on a Kurzgesagt video); YouTube only refuses them ("429") after many req
 "Save thumbnail" on the preview card (biggest size as JPG, into Downloads\Kutu\Images, custom name if
 typed); MP3, M4A and MP4 downloads get the thumbnail as their cover (he checked an MP4 with a cover in
 DaVinci Resolve: imports normally; Premiere and CapCut untested), never when shrinking to a size.
+Channel links on the Download page (no 4th page): banner, round avatar, name, "Save avatar"/"Save banner";
+Videos/Shorts/Live tabs (only those the channel has), newest 30 each, "Load 30 more"; nothing ticked at first;
+picked videos download by link into a folder named after the channel; clicking a title opens that video on
+its own. Playlist and channel rows show thumbnails with a button to save each one.
+"PNG frame" on Convert (first choice in a video's format menu): type a time, the row shows that frame,
+"Save frame" writes a full-size PNG into Images, named like "clip [frame 0m30s].png". HEIC is not in 2.0.0
+(he decided; still needs a real iPhone file before adding).
 
 1. 2.0.0, built one feature at a time (he agreed it's big enough for 2.0):
-   - Channel links on the Download page (preferred over a 4th page): avatar/banner/name with save buttons,
-     newest videos in batches with thumbnails, tick to download, save any thumbnail.
-   - Single frame as PNG on the Convert page (videos you already have): type a time, see the frame, save.
-   - HEIC (iPhone photos) on Convert, only after testing with a real iPhone file.
    - Before release: new screenshots for the README and the site (`docs/*.png`, `docs/site/img/*.webp`,
      English and Turkish) showing the new Download page, taken with a real video so thumbnails aren't empty.
    - The README and site go live the moment `main` is pushed, while people still download the last release.

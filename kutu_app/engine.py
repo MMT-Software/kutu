@@ -33,7 +33,7 @@ VIDEO_FORMATS = ["mp4", "mkv", "mov"]
 AUDIO_FORMATS = ["mp3", "m4a", "wav", "flac", "opus"]
 TARGETS = {
     "image": ["png", "jpg", "webp"],
-    "video": ["mp4", "mkv", "mov", "gif", "mp3", "m4a", "wav", "flac", "opus"],
+    "video": ["frame", "mp4", "mkv", "mov", "gif", "mp3", "m4a", "wav", "flac", "opus"],  # frame = one PNG
     "audio": ["mp3", "m4a", "wav", "flac", "opus"],
 }
 FORMAT_GROUPS = [("image", ["png", "jpg", "webp"]),
@@ -500,11 +500,25 @@ def run_ffmpeg(runner: Runner, tools: Tools, args: list[str], duration: Optional
 
 # --------------------------------------------------------------------------- info / preview
 
-def fetch_info(tools: Tools, url: str, register: Callable[[subprocess.Popen], None] = lambda p: None) -> dict:
+CHANNEL_BATCH = 30
+CHANNEL_RE = re.compile(r"^(?:https?://)?(?:www\.|m\.)?youtube\.com/(?:@[^/?#]+|channel/[^/?#]+|c/[^/?#]+|user/[^/?#]+)"
+                        r"(?:/(?:videos|shorts|streams|featured))?/?(?:[?#].*)?$", re.IGNORECASE)
+CHANNEL_TABS = ("videos", "shorts", "streams")
+
+
+def is_channel_url(url: str) -> bool:
+    return bool(CHANNEL_RE.match(url.strip()))
+
+
+def fetch_info(tools: Tools, url: str, register: Callable[[subprocess.Popen], None] = lambda p: None,
+               items: Optional[tuple[int, int]] = None) -> dict:
     """Metadata only (title, thumbnail URL, every available format with sizes). Nothing is downloaded."""
     if not tools.ytdlp:
         raise KutuError("err_no_ytdlp")
     cmd = [tools.ytdlp, "-J", "--no-playlist", "--flat-playlist", "--no-warnings", "--encoding", "utf-8"]
+    if items or is_channel_url(url):  # thousands of videos: the newest batch now, more when asked
+        a, b = items or (1, CHANNEL_BATCH)
+        cmd += ["--playlist-items", f"{a}-{b}"]
     cmd += tools.js_args() + [url]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                          text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
@@ -566,8 +580,9 @@ def summarize(info: dict, edit_friendly: bool = True) -> dict:
         "duration": dur,
         "playlist": is_pl,
         "count": len(info.get("entries") or []) if is_pl else 0,
-        "entries": [{"index": i + 1, "title": e.get("title") or e.get("id") or "?",
-                     "duration": e.get("duration"),
+        "entries": [{"index": i + 1, "title": e.get("title") or e.get("id") or "?", "id": e.get("id"),
+                     "url": e.get("url"), "ie_key": e.get("ie_key"), "duration": e.get("duration"),
+                     "thumb": _small_thumb(e), "thumbnails": e.get("thumbnails") or [],
                      "available": not str(e.get("title") or "").startswith(("[Private", "[Deleted"))}
                     for i, e in enumerate(info.get("entries") or []) if isinstance(e, dict)] if is_pl else [],
         "thumb": pick_thumb(info),
@@ -579,6 +594,7 @@ def summarize(info: dict, edit_friendly: bool = True) -> dict:
         "subs": [],          # subtitles you can get
     }
     if is_pl:
+        s["channel"] = channel_summary(info)
         return s
     s["audio_tracks"] = audio_tracks(info)
     s["subs"] = subtitle_options(info)
@@ -774,6 +790,82 @@ def _burn_filter(srt: Path) -> str:
     return "subtitles=" + path
 
 
+def _small_thumb(e: dict) -> Optional[str]:
+    """A thumbnail about the size of a list row (the smallest one at least 160 wide)."""
+    thumbs = [t for t in (e.get("thumbnails") or []) if t.get("url")]
+    sized = sorted((t for t in thumbs if (t.get("width") or 0) >= 160), key=lambda t: t["width"])
+    return (sized or thumbs or [{}])[0].get("url")
+
+
+def entry_info(e: dict) -> dict:
+    """A list row as save_thumbnail() wants it. YouTube keeps every video's big thumbnail at a fixed
+    address, so the row's small picture isn't the best there is."""
+    thumbs = list(e.get("thumbnails") or [])
+    vid = e.get("id") or ""
+    if re.fullmatch(r"[\w-]{11}", vid) and "youtube" in str(e.get("url") or e.get("ie_key") or "youtube").lower():
+        thumbs += [{"url": f"https://i.ytimg.com/vi/{vid}/{n}.jpg", "width": w, "height": h}
+                   for n, w, h in (("maxresdefault", 1280, 720), ("sddefault", 640, 480), ("hqdefault", 480, 360))]
+    return {"title": e.get("title") or vid, "id": vid, "thumbnails": thumbs}
+
+
+def channel_entries(entries: list, start: int = 1) -> list[dict]:
+    """Videos of a channel tab as list rows. Nothing ticked: you pick what you want."""
+    out = []
+    for i, e in enumerate(entries or []):
+        if not isinstance(e, dict):
+            continue
+        title = e.get("title") or e.get("id") or "?"
+        url = e.get("url") or e.get("webpage_url") or ""
+        if url and not url.startswith("http") and e.get("id"):
+            url = f"https://www.youtube.com/watch?v={e['id']}"
+        out.append({"index": start + i, "id": e.get("id"), "title": title, "url": url,
+                    "duration": e.get("duration"), "thumb": _small_thumb(e), "thumbnails": e.get("thumbnails") or [],
+                    "available": bool(url) and not str(title).startswith(("[Private", "[Deleted")),
+                    "checked": False})
+    return out
+
+
+def channel_summary(info: dict) -> Optional[dict]:
+    """A YouTube channel: name, avatar, banner and its tabs (Videos, Shorts, Live) with the newest batch
+    of each. None for an ordinary playlist."""
+    if not (info.get("channel_id") and info.get("id") in (info.get("channel_id"), info.get("uploader_id"))):
+        return None
+    thumbs = {str(t.get("id")): t for t in info.get("thumbnails") or [] if t.get("url")}
+    banners = sorted((t for t in thumbs.values() if t.get("width") and t.get("height") and t["width"] > 2 * t["height"]),
+                     key=lambda t: t["width"])
+    squares = sorted((t for t in thumbs.values() if t.get("width") and t["width"] == t.get("height")),
+                     key=lambda t: t["width"])
+    tabs = []
+    entries = info.get("entries") or []
+    nested = [e for e in entries if isinstance(e, dict) and e.get("_type") == "playlist"]
+    for e in (nested or [info]):
+        key = str(e.get("webpage_url") or "").rstrip("/").rsplit("/", 1)[-1].lower()
+        if key not in CHANNEL_TABS:
+            key = "videos"
+        rows = channel_entries(e.get("entries") or [])
+        if rows and key not in [x["key"] for x in tabs]:
+            tabs.append({"key": key, "url": e.get("webpage_url") or info.get("webpage_url"), "entries": rows,
+                         "more": len(rows) >= CHANNEL_BATCH})
+    tabs.sort(key=lambda x: CHANNEL_TABS.index(x["key"]))
+    pick = lambda d, k: (d.get(k) or {}).get("url")  # noqa: E731
+    return {
+        "name": info.get("channel") or info.get("uploader") or info.get("title") or "?",
+        "handle": info.get("uploader_id") if str(info.get("uploader_id") or "").startswith("@") else "",
+        "avatar": pick(thumbs, "avatar_uncropped") or (squares[-1]["url"] if squares else None),
+        "avatar_small": (next((t for t in squares if t["width"] >= 160), squares[-1]) if squares else {}).get("url")
+        or pick(thumbs, "avatar_uncropped"),
+        "banner": pick(thumbs, "banner_uncropped") or (banners[-1]["url"] if banners else None),
+        "banner_small": (next((t for t in banners if t["width"] >= 1000), banners[-1]) if banners else {}).get("url"),
+        "tabs": tabs,
+    }
+
+
+def fetch_more(tools: Tools, tab_url: str, start: int, register: Callable = lambda p: None) -> list[dict]:
+    """The next batch of a channel tab, as list rows numbered from start."""
+    info = fetch_info(tools, tab_url, register, (start, start + CHANNEL_BATCH - 1))
+    return channel_entries(info.get("entries") or [], start)
+
+
 def audio_estimate(summary: dict, fmt: str) -> Optional[float]:
     dur = summary.get("duration")
     if fmt in AUDIO_KBPS and dur:
@@ -794,8 +886,9 @@ def thumb_candidates(info: dict) -> list[str]:
     """Thumbnail links, biggest first. YouTube lists sizes it may not have (old videos have no
     maxresdefault), so the caller tries them in order."""
     thumbs = [t for t in (info.get("thumbnails") or []) if t.get("url")]
-    thumbs.sort(key=lambda t: ((t.get("width") or 0) * (t.get("height") or 0), t.get("preference") or -99),
-                reverse=True)
+    thumbs.sort(key=lambda t: ((t.get("width") or 0) * (t.get("height") or 0),
+                               t["url"].split("?")[0].lower().endswith((".jpg", ".jpeg")),  # saved as it is
+                               t.get("preference") or -99), reverse=True)
     urls = [t["url"] for t in thumbs]
     if info.get("thumbnail") and info["thumbnail"] not in urls:
         urls.insert(0 if not thumbs else len(urls), info["thumbnail"])
@@ -803,7 +896,7 @@ def thumb_candidates(info: dict) -> list[str]:
 
 
 def save_thumbnail(info: dict, outdir: Path, name: Optional[str] = None,
-                   fetch: Optional[Callable[[str], Optional[bytes]]] = None) -> Path:
+                   fetch: Optional[Callable[[str], Optional[bytes]]] = None, tag: str = "thumbnail") -> Path:
     """The video's thumbnail at the biggest size the site has, as a JPG (WebP doesn't open everywhere).
     Named like the video with a [thumbnail] tag, or exactly your custom name."""
     import io
@@ -826,7 +919,7 @@ def save_thumbnail(info: dict, outdir: Path, name: Optional[str] = None,
         outdir.mkdir(parents=True, exist_ok=True)
         stem = custom_stem(name)
         dest = unique_path(outdir / f"{safe_name(stem)}.jpg") if stem else \
-            unique_path(fit_path(outdir, info.get("title") or info.get("id") or "thumbnail", ["thumbnail"], "jpg"))
+            unique_path(fit_path(outdir, info.get("title") or info.get("id") or tag, [tag], "jpg"))
         if url.split("?")[0].lower().endswith((".jpg", ".jpeg")) and data[:3] == b"\xff\xd8\xff":
             dest.write_bytes(data)  # already a JPG: keep it exactly as the site made it
         else:
@@ -887,8 +980,11 @@ def _source_args(url: str, info: Optional[dict], work: Path) -> list[str]:
     return [url]
 
 
-def _playlist_args(cmd: list[str], url: str, items: Optional[list[int]]) -> list[str]:
-    """Selected playlist entries (1-based, as listed in the preview)."""
+def _playlist_args(cmd: list[str], url: str, items: Optional[list]) -> list[str]:
+    """Selected playlist entries (1-based, as listed in the preview), or the links of videos picked from a
+    channel (by link, not position: a new upload would shift the positions)."""
+    if items and isinstance(items[0], str):
+        return cmd + ["--ignore-errors"] + list(items)
     cmd = [c for c in cmd if c != "--no-playlist"]
     return cmd + ["--yes-playlist", "--ignore-errors", "--playlist-items", ",".join(map(str, items)), url]
 
@@ -1363,13 +1459,15 @@ def fit_finished(runner: Runner, tools: Tools, path: Path, fmt: str, mb: Optiona
 
 def convert_file(runner: Runner, tools: Tools, src: Path, target: str, outdir: Path,
                  speed: float = 1.0, cut: Optional[tuple] = None, fit_mb: Optional[float] = None,
-                 force: bool = False) -> list[Path]:
+                 force: bool = False, frame_at: float = 0.0) -> list[Path]:
     target = target.lower()
     kind = kind_of(src)
     if kind is None:
         raise KutuError("err_unknown_type")
     if target not in TARGETS[kind]:
         raise KutuError("err_unknown_type", f"{kind} → {target} isn't supported")
+    if target == "frame":
+        return save_frame(runner, tools, src, outdir, frame_at)
     if target == "gif":
         return make_gif(runner, tools, src, outdir, speed=speed, start=(cut or (None, None))[0],
                         end=(cut or (None, None))[1])
@@ -1397,6 +1495,30 @@ def convert_file(runner: Runner, tools: Tools, src: Path, target: str, outdir: P
                 _convert_media(runner, tools, src, tmp, target, speed, cut)
             tags = [cut_tag(cut), speed_tag(speed), f"{fit_mb:g}MB" if squeezed else ""]
         dest = unique_path(fit_path(outdir, src.stem, tags, target))
+        shutil.move(str(tmp), dest)
+        runner.on_log(f"Saved: {dest}  ({fmt_size(dest.stat().st_size)})")
+        return [dest]
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def save_frame(runner: Runner, tools: Tools, src: Path, outdir: Path, at: float = 0.0) -> list[Path]:
+    """One frame of a video as a PNG at full resolution (lossless: good for thumbnails and stills)."""
+    info = probe(tools, src)
+    if not info["v"]:
+        raise KutuError("err_no_video_stream")
+    if at < 0 or (info["duration"] and at >= info["duration"]):
+        raise KutuError("err_frame_late")
+    outdir.mkdir(parents=True, exist_ok=True)
+    work = new_work_dir()
+    try:
+        tmp = work / "frame.png"
+        run_ffmpeg(runner, tools, ["-ss", f"{at:.3f}", "-i", str(src), "-frames:v", "1", "-update", "1", str(tmp)],
+                   None, "st_converting")
+        if not tmp.is_file():  # past the last frame (the length is rounded)
+            raise KutuError("err_frame_late")
+        runner.on_progress(100, "st_done")
+        dest = unique_path(fit_path(outdir, src.stem, ["frame " + cut_tag((at, None)).split("-")[0]], "png"))
         shutil.move(str(tmp), dest)
         runner.on_log(f"Saved: {dest}  ({fmt_size(dest.stat().st_size)})")
         return [dest]
