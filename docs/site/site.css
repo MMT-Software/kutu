@@ -79,6 +79,7 @@ p + p { margin-top: 1em; }
 
 /* Sections */
 section { padding-block: clamp(64px, 9vw, 112px); }
+#why + #features { padding-top: 0; }  /* both are plain sections: one gap between them, not two */
 .section-head { max-width: var(--read); }
 .section-head p { margin-top: 14px; font-size: 1.1rem; }
 
