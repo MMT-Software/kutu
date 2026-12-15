@@ -25,6 +25,7 @@
   "playlist": "Oynatma listesi · {n} video",
   "quality": "Kalite",
   "q_best": "En yüksek",
+  "q_upto": "En fazla {q}",
   "format": "Format",
   "speed": "Hız",
   "edit_friendly": "Edit dostu (H.264)",

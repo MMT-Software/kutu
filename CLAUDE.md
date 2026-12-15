@@ -12,7 +12,9 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
 
 - Repo: github.com/MMT-Software/kutu (moved from MMT-ElectriX/kutu on Dec 6, 2026; GitHub redirects the old name)
 - Website: mmt-software.github.io/kutu (English) and /kutu/tr/ (Turkish), served from `docs/`
-- Latest release: 2.0.1 (Dec 15, 2026: fixes from an outside review: same-title playlist videos, outside
+- Latest release: 2.0.2 (Dec 15, 2026: the mouse wheel no longer changes closed menus, a single video with
+  unknown sizes only offers "Best available" (playlists say "Up to 1080p"), the preview card closes at once,
+  a late preview can't bring it back). 2.0.1 (Dec 15: fixes from an outside review: same-title playlist videos, outside
   yt-dlp settings ignored, MJPEG videos, video and SRT share a free name, stricter times, single-instance lock).
   2.0.0 (Dec 14) brought custom file names, dubs and subtitles, thumbnails and covers, channel links, PNG frames. Everything on `main` since then goes out with the next version.
 

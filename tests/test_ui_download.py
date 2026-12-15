@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel, QPushButton
 
 from kutu_app import engine
@@ -571,3 +573,83 @@ def test_channel_link_says_channel_while_loading(window, pump, monkeypatch):
     pump(0.5)
     assert w.dl_btn.main.text() == w.t("dl_fetching_channel")
     pump(2)
+
+
+# ---------------------------------------------------------------- from his own use (Dec 2026)
+def test_scrolling_over_a_closed_menu_doesnt_change_it(window, pump):
+    """He scrolled the page with the mouse over Speed and Shrink to, and got 2× and 50 MB without noticing."""
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+    w = window
+    w.open_download("video")
+    pump()
+    for combo in (w.speed, w.dl_fit.combo, w.quality):
+        before = combo.currentIndex()
+        for delta in (-120, -120, -120, 120):
+            pos = QPointF(combo.width() / 2, combo.height() / 2)
+            ev = QWheelEvent(pos, QPointF(combo.mapToGlobal(pos.toPoint())), QPoint(0, 0), QPoint(0, delta),
+                             Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+            QApplication.sendEvent(combo, ev)
+        pump(0.1)
+        assert combo.currentIndex() == before, f"{combo.objectName() or combo} changed by scrolling"
+    w.speed.setFocus()
+    QTest.keyClick(w.speed, Qt.Key_Down)
+    assert w.speed.currentIndex() != 0 or w.speed.count() == 1, "the keyboard still picks"
+
+
+def _single(info_formats):
+    return {"id": "k1", "title": "Kick clip", "extractor": "generic", "extractor_key": "Generic",
+            "webpage_url": "https://kick.com/x/clips/k1", "duration": 30.0, "formats": info_formats}
+
+
+def test_unknown_sizes_offer_only_best(window, pump, monkeypatch):
+    """A Kick clip that only exists in 720p listed 4K and 1440p: he downloaded it twice to get the same file."""
+    import time as _time
+    monkeypatch.setattr(engine, "fetch_info", lambda *a, **k: dict(
+        _single([{"format_id": "hls", "url": "https://x/m.m3u8", "ext": "mp4", "protocol": "m3u8_native"}]),
+        _kutu_fetched=_time.time()))
+    w = window
+    w.open_download("video")
+    w.url.setText("https://kick.com/x/clips/k1")
+    assert pump(10, lambda: w.info is not None)
+    pump(0.2)
+    assert [w.quality.itemText(i) for i in range(w.quality.count())] == [w.t("q_best")]
+
+
+def test_playlist_qualities_are_limits(window, pump, server):
+    w = window
+    w.open_download("video")
+    w.url.setText(f"{server}/pl.html")
+    assert pump(30, lambda: w.info is not None)
+    pump(0.2)
+    texts = [w.quality.itemText(i) for i in range(w.quality.count())]
+    assert texts[0] == w.t("q_best") and "Up to 1080p" in texts and "1080p" not in texts
+
+
+def test_clearing_the_link_closes_the_card_at_once(window, pump, monkeypatch):
+    """It took 0.6 s to go, while the field emptied straight away: felt clunky."""
+    import threading
+    import time as _time
+    gate = threading.Event()
+
+    def fetch(tools, url, register=lambda p: None, items=None):
+        if "slow" in url:
+            gate.wait(10)  # still on its way when the link gets cleared
+        return dict(_single([{"format_id": "v", "url": "https://x/v.mp4", "ext": "mp4", "height": 720,
+                              "width": 1280, "vcodec": "avc1", "acodec": "mp4a"}]),
+                    webpage_url=url, _kutu_fetched=_time.time())
+    monkeypatch.setattr(engine, "fetch_info", fetch)
+    w = window
+    w.open_download("video")
+    w.url.setText("https://example.com/fast")
+    assert pump(10, lambda: w.info is not None)
+    w.pv_clear.click()
+    assert w.preview.isHidden() and w.info is None, "gone at once, no waiting"
+    # a preview still on its way when the link was cleared doesn't bring the card back
+    w.url.setText("https://example.com/slow")
+    pump(0.2)
+    w.url.clear()
+    gate.set()
+    pump(1)
+    assert w.preview.isHidden() and w.info is None

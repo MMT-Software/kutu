@@ -14,7 +14,7 @@ from PySide6.QtCore import QEvent, QLocale, QSettings, QSize, Qt, QThread, QTime
 from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QMessageBox as _QMB,
-    QAbstractButton, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QAbstractButton, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QMenu, QScrollArea, QSystemTrayIcon, QToolButton,
     QMainWindow, QMessageBox, QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout,
     QWidget,
@@ -104,6 +104,7 @@ def safe(fn):
 
 
 _KEY_PRESS = QEvent.Type.KeyPress
+_WHEEL = QEvent.Type.Wheel
 _MOUSE_PRESS = QEvent.Type.MouseButtonPress
 
 
@@ -1396,7 +1397,11 @@ class KutuWindow(QMainWindow):
     def paste_url(self):
         text = QApplication.clipboard().text().strip()
         if text:
-            self.url.setText(text)
+            self.url.setText(text)  # a paste changes many letters at once, so the preview starts right away
+
+    def _fetch_now(self):
+        self.fetch_timer.stop()
+        self._fetch_info()
 
     def _on_url_changed(self, text: str):
         if getattr(self, "_start_when_ready", "") and self._start_when_ready != text.strip():
@@ -1407,12 +1412,17 @@ class KutuWindow(QMainWindow):
         if text.strip() != self.clip_filled:
             self.clip_note.hide()
         self.url_tip.setVisible(not text.strip())
-        self.fetch_timer.start()
+        before, self._url_before = getattr(self, "_url_before", ""), text
+        if not text.strip() or abs(len(text) - len(before)) > 1:
+            self._fetch_now()  # cleared or pasted: no need to wait for more typing
+        else:
+            self.fetch_timer.start()  # typed by hand: wait until the typing stops
 
     def _fetch_info(self):
         url = self.url.text().strip()
         if not engine.looks_like_url(url):
             self._kill_info()
+            self.info_req += 1  # a preview still on its way belongs to the old link: ignore it when it comes
             self.info, self.info_url, self.summary, self.thumb_bytes = None, "", None, None
             self.preview.hide()
             self.picker.hide()
@@ -1686,9 +1696,13 @@ class KutuWindow(QMainWindow):
                 idx = fits[0] if fits else len(heights) - 1
         else:
             self.quality.addItem(self.t("q_best"), 0)
-            for h in engine.FALLBACK_HEIGHTS:
-                self.quality.addItem(engine.res_label(h), h)
-            idx = self.quality.findData(pref) if pref else 0
+            single = self.summary is not None and not self.summary.get("playlist")
+            if not single:  # playlists (or no link yet): a limit for every video, never a promise
+                for h in engine.FALLBACK_HEIGHTS:
+                    self.quality.addItem(self.t("q_upto").format(q=engine.res_label(h)), h)
+            # a single video whose sizes the site didn't say (Kick, some others): only "best" is honest;
+            # listing 4K there made people download the same 720p clip twice
+            idx = max(0, self.quality.findData(pref)) if pref else 0
         self.quality.setCurrentIndex(max(0, idx))
         self.quality.blockSignals(False)
         self._update_dl_button()
@@ -3543,6 +3557,11 @@ class KutuWindow(QMainWindow):
         # This sees every event in the app (paints, timers, mouse moves…): leave in one comparison
         # unless it's a key or a click, so animations don't pay for keyboard handling.
         et = ev.type()
+        if et == _WHEEL and isinstance(obj, (QComboBox, QAbstractSpinBox)) and obj.parentWidget():
+            # scrolling past a closed menu used to change it (speed to 2×, a size limit) without anyone
+            # noticing; now the page scrolls. An open list still scrolls, and arrow keys still pick.
+            QApplication.sendEvent(obj.parentWidget(), ev)
+            return True
         if et != _KEY_PRESS and et != _MOUSE_PRESS:
             return False
         if ev.type() == QEvent.MouseButtonPress and isinstance(obj, QWidget) and obj.window() is self:

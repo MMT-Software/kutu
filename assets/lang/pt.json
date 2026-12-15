@@ -25,6 +25,7 @@
   "playlist": {"one": "Playlist · {n} vídeo", "other": "Playlist · {n} vídeos"},
   "quality": "Qualidade",
   "q_best": "Melhor disponível",
+  "q_upto": "Até {q}",
   "format": "Formato",
   "speed": "Velocidade",
   "edit_friendly": "Pronto para edição (H.264)",
