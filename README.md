@@ -125,7 +125,7 @@ YouTube limits how many requests one internet connection can make in a short tim
 No. Kutu never asks you to sign in to any site, so it only sees what anyone without an account can see. Age-restricted videos need a signed-in account too, so they don't work for the same reason. This is on purpose: downloading through your own account can get it flagged, and you might never find out why.
 
 **Can Kutu download YouTube's "1080p Premium" quality?**
-No. YouTube only gives that version to people signed in with a Premium account, and Kutu never signs in to anything. That isn't a big loss, because Premium 1080p has the same resolution as normal 1080p, just with a higher bitrate. You'd mostly notice the difference in dark or fast-moving scenes. Kutu downloads the normal 1080p, which is the best version you can get without signing in.
+Only sometimes. YouTube usually gives that version only to people signed in with a Premium account, and Kutu never signs in to anything. On some videos YouTube offers it to everyone, and then Kutu takes it by itself. When it doesn't, that isn't a big loss: Premium 1080p has the same resolution as normal 1080p, just with a higher bitrate. You'd mostly notice the difference in dark or fast-moving scenes.
 
 **Where do my files go?**
 To `Downloads\Kutu`, sorted into Videos, Audio and Images folders. You can change that in Settings.

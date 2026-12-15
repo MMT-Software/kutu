@@ -12,7 +12,7 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
 
 - Repo: github.com/MMT-Software/kutu (moved from MMT-ElectriX/kutu on Dec 6, 2026; GitHub redirects the old name)
 - Website: mmt-software.github.io/kutu (English) and /kutu/tr/ (Turkish), served from `docs/`
-- Latest release: 2.0.2 (Dec 15, 2026: the mouse wheel no longer changes closed menus, a single video with
+- Latest release: 2.0.3 (Dec 15, 2026: the size shown is the size you get (preview and download pick the same stream, YouTube's Premium stream included), one forward-only progress bar, clipboard only suggests media links and respects dismissals, section links toggle with status lines, confetti, wrapping warning toasts). 2.0.2 (Dec 15: the mouse wheel no longer changes closed menus, a single video with
   unknown sizes only offers "Best available" (playlists say "Up to 1080p"), the preview card closes at once,
   a late preview can't bring it back). 2.0.1 (Dec 15: fixes from an outside review: same-title playlist videos, outside
   yt-dlp settings ignored, MJPEG videos, video and SRT share a free name, stricter times, single-instance lock).

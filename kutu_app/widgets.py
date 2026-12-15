@@ -545,12 +545,16 @@ class Toast(QFrame):
         texts.setSpacing(1)
         self.title = QLabel()
         self.title.setObjectName("htitle")
-        self.text = ElidedLabel()
+        self.text = ElidedLabel()  # a file name: one line, shortened in the middle
         self.text.setObjectName("muted")
+        self.note = QLabel()  # a message: wraps onto more lines, never cut off
+        self.note.setObjectName("muted")
+        self.note.setWordWrap(True)
         self.meta = QLabel()
         self.meta.setObjectName("toastMeta")
         texts.addWidget(self.title)
         texts.addWidget(self.text)
+        texts.addWidget(self.note)
         texts.addWidget(self.meta)
         h.addLayout(texts, 1)
         self.btn = QPushButton()
@@ -578,7 +582,10 @@ class Toast(QFrame):
              folder: bool = True):
         self.icon.setPixmap(QIcon(asset("check_circle.svg" if ok else "alert_circle.svg")).pixmap(22, 22))
         self.title.setText(title)
-        self.text.setText(text)
+        self.text.setText(text if ok else "")
+        self.note.setText("" if ok else text)
+        self.text.setVisible(ok and bool(text))
+        self.note.setVisible(not ok and bool(text))
         self.meta.setText(meta)
         self.meta.setVisible(bool(meta))
         self.btn.setText(button)
@@ -1669,8 +1676,7 @@ class StatusPanel(Card):
             text = t("done_partial", n=a, m=b)
         else:
             text = t(key)
-            if key in ("st_downloading", "st_encoding", "st_converting", "st_remux", "st_fit_1", "st_fit_2") \
-                    and pct is not None and pct > 0:
+            if pct is not None and pct >= 1 and key != "st_done":  # the whole job's progress, so it never goes back
                 text += f"  {pct:.0f}%"
             if extra:
                 text += f"   {extra}"
@@ -2070,3 +2076,119 @@ class HistoryList(QScrollArea):
     @staticmethod
     def exec_menu(m: QMenu, pos: QPoint):
         m.exec(pos)
+
+
+# --------------------------------------------------------------------------- confetti
+
+def animations_on() -> bool:
+    """Windows' 'Animation effects' setting (Accessibility > Visual effects). Off means no confetti."""
+    if not engine.IS_WIN:
+        return True
+    try:
+        import ctypes
+        on = ctypes.c_int(1)
+        ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)  # SPI_GETCLIENTAREAANIMATION
+        return bool(on.value)
+    except Exception:
+        return True
+
+
+class Confetti(QWidget):
+    """A small fan of gold flecks emerging from the middle of the result card."""
+    COLORS = ("#FFAC25", "#FFCA32", "#FFDA42", "#FFE372", "#FFD027")
+    LIFE = 2.05
+
+    def __init__(self, parent: QWidget, box: QRect, count: int = 40):
+        super().__init__(parent)
+        import random
+        from PySide6.QtCore import QElapsedTimer
+
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        spread = box.width() * 0.39
+        headroom = min(96.0, max(0.0, box.top() - 6.0), box.width() * 0.16)
+        if headroom < 12:
+            self.deleteLater()
+            return
+        # Limit repaints to the burst, including a little room below the card.
+        self.setGeometry(box.adjusted(0, -int(headroom) - 6, 0, 48))
+        self.box = QRectF(box.translated(-self.pos()))
+        card = QPainterPath()
+        card.addRoundedRect(self.box, 16, 16)
+        bounds = QPainterPath()
+        bounds.addRect(QRectF(self.rect()))
+        self.outside = bounds.subtracted(card)
+
+        self.bits = []
+        for i in range(count):
+            # Stratify the fan so both sides fill out even in a small burst.
+            lane = 2 * (i + random.random()) / count - 1
+            height = headroom * random.uniform(0.43, 1.0) * (1 - 0.38 * lane ** 2)
+            self.bits.append({
+                "offset": random.uniform(-0.035, 0.035) * box.width(),
+                "reach": lane * spread,
+                "height": height,
+                "peak": 0.29 + 0.002 * height + random.uniform(-0.06, 0.06),
+                "delay": random.uniform(0, 0.095),
+                "phase": random.uniform(0, 6.28),
+                "spin": random.uniform(-230, 230),
+                "size": random.uniform(3.0, 5.2),
+                "length": random.uniform(1.5, 2.1) if i % 4 == 0 else 1.0,
+                "color": QColor(random.choice(self.COLORS)),
+                "end": random.uniform(1.42, 1.93),
+            })
+        self.t = 0.0
+        self.clock = QElapsedTimer()
+        self.clock.start()
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start(16)
+        self.show()
+        self.raise_()
+
+    def _tick(self):
+        self.t = self.clock.elapsed() / 1000
+        if self.t >= self.LIFE:
+            self.timer.stop()
+            self.hide()
+            self.deleteLater()
+        else:
+            self.update()
+
+    def paintEvent(self, event):
+        import math
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        for b in self.bits:
+            age = self.t - b["delay"]
+            if not 0 < age < b["end"]:
+                continue
+            # Fast initial spread, then air resistance and a gentle sideways flutter.
+            fall = max(0.0, age - b["peak"])
+            spread = 1 - math.exp(-3.2 * age)
+            drift = 9 * math.sin(7 * age + b["phase"]) * min(1.0, fall * 2)
+            x = self.box.center().x() + b["offset"] + b["reach"] * spread + drift
+            y = self.box.top() - b["height"]
+            if fall:
+                # Accelerate into a slow terminal speed instead of plunging off screen.
+                y += (self.box.height() + b["height"] + 34) * (fall - 0.18 * (1 - math.exp(-fall / 0.18)))
+            else:
+                y += (b["height"] + 8) * (1 - age / b["peak"]) ** 2
+
+            p.save()
+            # Switch layers at the apex, while the piece is clear of the card.
+            if not fall:
+                p.setClipPath(self.outside)
+            p.setOpacity(min(1.0, (b["end"] - age) / 0.46))
+            p.translate(x, y)
+            p.rotate(b["phase"] * 57.3 + b["spin"] * age)
+            size = b["size"]
+            width = size * b["length"]
+            height = size * (0.55 + 0.45 * abs(math.cos(age * 8 + b["phase"])))
+            p.setBrush(b["color"])
+            p.drawRoundedRect(QRectF(-width / 2, -height / 2, width, height), height / 2, height / 2)
+            p.restore()
+        p.end()

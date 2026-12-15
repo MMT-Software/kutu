@@ -147,7 +147,7 @@ def states(w, pump, server, media, tmp_path):
     w.dl_burn.setChecked(True)
     pump()
     yield "download page, subtitles burned in"
-    w.av_close.click()
+    w.av_link.click()
     w.cut_link.click()
     w.dl_cut_from.setText("1:05")
     pump()
@@ -169,7 +169,7 @@ def states(w, pump, server, media, tmp_path):
     pump()
     yield "download page, already running warning"
     w.dl_btn._end_warning(w.dl_btn._warn_token)
-    w.dl_cut_whole.click()
+    w.cut_link.click()
     w.speed.setCurrentIndex(engine.SPEEDS.index(1.0))
     w.dl_fit.combo.setCurrentIndex(0)
     w.dl_btn.click()

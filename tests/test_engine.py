@@ -641,3 +641,58 @@ def test_a_second_copy_started_at_the_same_time_gives_way(tmp_path):
     finally:
         import ctypes
         ctypes.windll.kernel32.CloseHandle(h)
+
+
+def _short_like_info():
+    """A YouTube Short as yt-dlp lists it: six 1080p streams, one of them the high-bitrate 'Premium' one."""
+    v = lambda fid, codec, tbr, size=None, proto="https", sp=None: {
+        "format_id": fid, "vcodec": codec, "acodec": "none", "width": 1080, "height": 1920, "fps": 30,
+        "tbr": tbr, "filesize": size, "protocol": proto, "source_preference": sp}
+    a = lambda fid, codec, abr, note: {"format_id": fid, "vcodec": "none", "acodec": codec, "abr": abr,
+                                       "filesize": int(abr * 1000 / 8 * 43.4), "format_note": note,
+                                       "language": "en", "language_preference": 10, "protocol": "https"}
+    return {"id": "x", "title": "Short", "duration": 43.4, "formats": [
+        v("399", "av01.0.08M.08", 1097, 5950083), v("248", "vp9", 1912, 10369559), v("137", "avc1.640028", 1841, 9982122),
+        v("270", "avc1.640028", 2182, proto="m3u8_native"), v("616", "vp09.00.40.08", 3936, proto="m3u8_native", sp=99),
+        a("140-drc", "mp4a.40.2", 129.6, "DRC"), a("251-drc", "opus", 102.6, "DRC"),
+        a("140", "mp4a.40.2", 129.6, "medium"), a("251", "opus", 102.6, "medium")]}
+
+
+def test_preview_size_and_download_pick_the_same_streams():
+    info = _short_like_info()
+    # what yt-dlp itself picks for this list (checked against the real video): Premium VP9 + Opus, no DRC
+    assert engine.pick_streams(info, 1080, False) == "616+251"
+    assert engine.pick_streams(info, 1080, True) == "137+140"  # edit-friendly: H.264, direct download, AAC
+    size = dict((h, b) for h, b, _ in engine.summarize(info, False)["heights"])[1080]
+    # the real file was 18.25 MB; the old estimate said 6.7 MB (it assumed the small AV1 stream)
+    assert 16e6 < size < 20e6
+    ef = dict((h, b) for h, b, _ in engine.summarize(info, True)["heights"])[1080]
+    assert ef == 9982122 + int(129.6 * 1000 / 8 * 43.4)
+    assert engine.pick_streams({"_type": "playlist", "entries": []}, 1080, False) is None
+
+
+def _feed(heavy, steps):
+    seen = []
+    p = engine.OverallProgress(lambda pct, key: seen.append(pct))
+    p.heavy = heavy
+    for pct, key in steps:
+        p(pct, key)
+    return seen
+
+
+def test_progress_only_moves_forward_and_ends_with_the_file():
+    ramp = lambda key: [(x, key) for x in (0, 35, 78, 100)]
+    # video stream, audio stream (back to 0%), merge, final pass, done
+    seen = _feed(False, [(None, "st_starting")] + ramp("st_downloading") + ramp("st_downloading")
+                 + [(None, "st_merging")] + ramp("st_remux") + [(100, "st_done")])
+    nums = [x for x in seen if x is not None]
+    assert nums == sorted(nums), nums                        # never goes back
+    assert seen[0] is None                                   # nothing known yet: the bar just waits
+    assert max(nums[:-1]) < 100 and nums[-1] == 100          # 100% only when the file is ready
+    # a slow re-encode after the download gets most of the bar, not the last few percent
+    heavy = _feed(True, ramp("st_downloading") + ramp("st_downloading") + ramp("st_encoding"))
+    assert heavy[8] < 60
+    # a playlist: each video's own 0-100% becomes its share of the whole
+    pl = _feed(False, [(50, "st_downloading|1/4"), (100, "st_downloading|1/4"), (0, "st_downloading|2/4"),
+                       (100, "st_downloading|4/4")])
+    assert pl == sorted(pl) and abs(pl[1] - 75 / 4) < 0.01 and abs(pl[3] - 75) < 0.01

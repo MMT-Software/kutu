@@ -115,13 +115,53 @@ def classify(text: str) -> str:
 PROGRESS_LINE = re.compile(r"^(out_time|frame|fps|bitrate|total_size|speed|progress|dup_frames|drop_frames|stream_|size=)")
 
 
+class OverallProgress:
+    """Turns each step's own 0-100% (video stream, audio stream, converting...) into one bar for the whole
+    job that only moves forward and reaches 100% when the file is ready. Each new step takes a share of
+    what's left; heavy is set when a slow re-encode will follow the download, so the download leaves it room."""
+    SHARES = {"st_downloading": (0.75, 0.4), "st_fit_1": (0.45, 0.45), "st_remux": (0.8, 0.8)}
+
+    def __init__(self, out: Callable[[Optional[float], str], None]):
+        self.out = out
+        self.heavy = False
+        self.val = 0.0
+        self.base = 0.0
+        self.span = 0.0
+        self.key: Optional[str] = None
+        self.last: Optional[float] = None
+        self.steps = 0
+
+    def __call__(self, pct: Optional[float], key: str):
+        k, _, extra = key.partition("|")
+        if k == "st_done":
+            self.val = 100.0
+            return self.out(100.0, key)
+        if pct is None:  # a step that can't tell how far it is: the bar waits where it is
+            return self.out(self.val or None, key)
+        m = re.search(r"(?:^|\s)(\d+)/(\d+)(?:\s|$)", extra)
+        item, n = (int(m.group(1)), int(m.group(2))) if m else (1, 1)
+        if k != self.key or (n == 1 and self.last is not None and pct < self.last - 5):
+            first, later = self.SHARES.get(k, (0.9, 0.9))
+            if k == "st_downloading":
+                first = 0.4 if self.heavy else 0.75
+                later = 0.3 if self.heavy else 0.6
+            self.base = self.val
+            self.span = (100.0 - self.base) * (later if (k == self.key or self.steps) else first)
+            self.key, self.steps = k, self.steps + 1
+        self.last = pct
+        frac = ((item - 1) + min(pct, 100.0) / 100) / max(n, 1)
+        self.val = min(99.0, max(self.val, self.base + self.span * frac))
+        self.out(self.val, key)
+
+
 class Runner:
     """Runs external commands one at a time, streams lines, supports cancel."""
 
     def __init__(self, on_log: Callable[[str], None] = print,
                  on_progress: Callable[[Optional[float], str], None] = lambda p, s: None):
         self.on_log = on_log
-        self.on_progress = on_progress
+        self.overall = OverallProgress(on_progress)
+        self.on_progress = self.overall
         self._proc: Optional[subprocess.Popen] = None
         self.cancelled = False
         self.warnings: list[str] = []
@@ -211,6 +251,29 @@ def unique_pair(p: Path, other: str) -> Path:
 
 def looks_like_url(text: str) -> bool:
     return bool(re.match(r"^\s*https?://\S+\s*$", text or ""))
+
+
+# Sites people copy video links from. Only these (and links straight to a media file) are offered from the
+# clipboard by themselves, so a copied GitHub or news link isn't. Pasting any link by hand still works:
+# yt-dlp knows far more sites than this list.
+MEDIA_HOSTS = ("youtube.com", "youtu.be", "tiktok.com", "instagram.com", "kick.com", "twitch.tv", "x.com",
+               "twitter.com", "facebook.com", "fb.watch", "vimeo.com", "reddit.com", "redd.it", "dailymotion.com",
+               "dai.ly", "soundcloud.com", "bandcamp.com", "bilibili.com", "b23.tv", "streamable.com",
+               "pinterest.com", "pin.it", "threads.net", "threads.com", "snapchat.com", "bsky.app", "rumble.com",
+               "vk.com", "vkvideo.ru", "ok.ru", "rutube.ru", "nicovideo.jp", "medal.tv", "imgur.com", "9gag.com",
+               "tumblr.com", "linkedin.com", "mixcloud.com", "odysee.com", "loom.com")
+MEDIA_EXTS = (".mp4", ".webm", ".mkv", ".mov", ".m4v", ".m3u8", ".mpd", ".mp3", ".m4a", ".wav", ".flac", ".ogg",
+              ".opus", ".gif")
+
+
+def likely_media_url(text: str) -> bool:
+    """Worth suggesting from the clipboard without being asked? Decided here, without contacting any site."""
+    if not looks_like_url(text):
+        return False
+    m = re.match(r"^\s*https?://([^/?#:]+)[^/?#]*([^?#]*)", text)
+    host, path = (m.group(1).lower(), m.group(2).lower()) if m else ("", "")
+    host = host[4:] if host.startswith("www.") else host
+    return any(host == h or host.endswith("." + h) for h in MEDIA_HOSTS) or path.endswith(MEDIA_EXTS)
 
 
 WIN_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
@@ -559,7 +622,10 @@ def _fsize(f: dict, dur: Optional[float]) -> tuple[Optional[float], bool]:
     if s:
         return s, True
     if f.get("tbr") and dur:
-        return f["tbr"] * 1000 / 8 * dur, True
+        # Streams sent in pieces (m3u8) state their peak bitrate, not the average. Measured on YouTube,
+        # the same stream sent both ways: the file comes out about 0.83 of what the peak suggests.
+        peak = 0.83 if str(f.get("protocol")).startswith("m3u8") else 1.0
+        return f["tbr"] * 1000 / 8 * dur * peak, True
     return None, True
 
 
@@ -572,6 +638,19 @@ def _codec_rank(f: dict) -> int:
     return 0
 
 
+_ACODEC_RANK = ("mp3", "mp4a", "aac", "vorbis", "opus")  # later is preferred, like yt-dlp's own order
+
+
+def _acodec_rank(f: dict) -> int:
+    a = str(f.get("acodec"))
+    return max((i for i, c in enumerate(_ACODEC_RANK) if a.startswith(c)), default=-1)
+
+
+def _is_drc(f: dict) -> bool:
+    """YouTube's 'DRC' tracks have their loud and quiet parts squeezed together. yt-dlp skips them."""
+    return "drc" in str(f.get("format_id")).lower() or "DRC" in str(f.get("format_note"))
+
+
 def _best_audio(fmts: list, edit_friendly: bool, lang: Optional[str] = None) -> Optional[dict]:
     auds = [f for f in fmts if f.get("vcodec") in (None, "none") and f.get("acodec") not in (None, "none")]
     if lang:
@@ -581,7 +660,41 @@ def _best_audio(fmts: list, edit_friendly: bool, lang: Optional[str] = None) -> 
         auds = [f for f in auds if (f.get("language_preference") or -1) == top]
     if edit_friendly:
         auds = [f for f in auds if str(f.get("acodec")).startswith("mp4a")] or auds
-    return max(auds, key=lambda f: f.get("abr") or f.get("tbr") or 0, default=None)
+    return max(auds, key=lambda f: (not _is_drc(f), 0 if edit_friendly else _acodec_rank(f),
+                                    f.get("abr") or f.get("tbr") or 0), default=None)
+
+
+def _best_video(cands: list, edit_friendly: bool) -> dict:
+    """The stream Kutu downloads for one quality. The preview's size comes from the same choice, and the
+    download asks yt-dlp for exactly this stream, so the size shown is the size you get.
+    Order: frame rate, the site's own preference (YouTube's high-bitrate "Premium" stream when it's
+    offered without signing in), codec (AV1 > VP9 > H.264, or H.264 only when edit-friendly), direct
+    download over a stream in pieces, then bitrate."""
+    if edit_friendly:
+        cands = [f for f in cands if str(f.get("vcodec")).startswith(("avc1", "h264"))] or cands
+    return max(cands, key=lambda f: (f.get("fps") or 0, f.get("source_preference") or 0,
+                                     0 if edit_friendly else _codec_rank(f),
+                                     str(f.get("protocol")).startswith("http"), f.get("tbr") or 0))
+
+
+def pick_streams(info: dict, max_height: Optional[int], edit_friendly: bool,
+                 audio_lang: Optional[str] = None) -> Optional[str]:
+    """yt-dlp format id(s) for a single video, e.g. '616+251-19', or None to let yt-dlp choose."""
+    if not info or info.get("_type") == "playlist":
+        return None
+    fmts = info.get("formats") or []
+    vids = [f for f in fmts if f.get("vcodec") not in (None, "none") and short_side(f.get("width"), f.get("height"))
+            and f.get("format_id")]
+    if max_height:
+        vids = [f for f in vids if short_side(f.get("width"), f.get("height")) <= max_height] or []
+    if not vids:
+        return None
+    top = max(short_side(f.get("width"), f.get("height")) for f in vids)
+    v = _best_video([f for f in vids if short_side(f.get("width"), f.get("height")) == top], edit_friendly)
+    if v.get("acodec") not in (None, "none"):
+        return str(v["format_id"])
+    a = _best_audio(fmts, edit_friendly, audio_lang)
+    return f"{v['format_id']}+{a['format_id']}" if a and a.get("format_id") else None
 
 
 def summarize(info: dict, edit_friendly: bool = True) -> dict:
@@ -628,10 +741,7 @@ def summarize(info: dict, edit_friendly: bool = True) -> dict:
     for f in vids:
         by_h.setdefault(short_side(f.get("width"), f.get("height")), []).append(f)
     for h in sorted(by_h, reverse=True):
-        cands = by_h[h]
-        if edit_friendly:
-            cands = [f for f in cands if str(f.get("vcodec")).startswith(("avc1", "h264"))] or cands
-        f = max(cands, key=lambda f: (f.get("fps") or 0, 0 if edit_friendly else _codec_rank(f), f.get("tbr") or 0))
+        f = _best_video(by_h[h], edit_friendly)
         size, approx = _fsize(f, dur)
         if f.get("acodec") in (None, "none"):
             size = size + a_size if (size and a_size) else None
@@ -1108,6 +1218,13 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
         if items:  # a dub or subtitle language is picked per video, not for a whole playlist
             audio_lang, sub = None, None
         pick = f"bv*+ba[language={audio_lang}]/bv*+ba/b" if audio_lang else "bv*+ba/b"
+        exact = None if items else pick_streams(info, max_height, edit_friendly, audio_lang)
+        if exact:  # the very streams the preview's size was worked out from; yt-dlp's own pick if they're gone
+            pick = f"{exact}/{pick}"
+        vc = next((str(f.get("vcodec")) for f in (info or {}).get("formats") or []
+                   if exact and f.get("format_id") == exact.split("+")[0]), "")
+        runner.overall.heavy = bool(fit_mb or speed != 1 or cut or ((edit_friendly or fmt == "mov")
+                                                                    and not vc.startswith(("avc1", "h264"))))
         cmd = _ytdlp_base(tools, work) + ["-f", pick, "-S", ",".join(sort), "--merge-output-format", "mkv"]
         if fmt in COVER_FORMATS and not fit_mb:  # the thumbnail becomes the file's cover in File Explorer
             cmd += ["--write-thumbnail", "--convert-thumbnails", "jpg"]

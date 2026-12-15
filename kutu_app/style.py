@@ -140,7 +140,7 @@ QPushButton#secondary:disabled {{ color: {FAINT}; }}
 QPushButton#ghost {{ color: {MUTED}; padding: 8px 8px; }}
 QPushButton#ghost:hover {{ color: {TEXT}; }}
 QPushButton#link {{ color: {MUTED}; padding: 2px 2px; }}
-QPushButton#link:hover {{ color: {ACCENT_HI}; }}
+QPushButton#link:hover, QPushButton#link:checked {{ color: {ACCENT_HI}; background: transparent; }}
 QPushButton#link:disabled {{ color: {FAINT}; }}
 QPushButton#rowLink {{ color: {TEXT}; background: transparent; border: none; padding: 2px 0; text-align: left; }}
 QPushButton#rowLink:hover {{ color: {ACCENT_HI}; }}

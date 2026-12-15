@@ -98,7 +98,7 @@ def test_cut_fields(dl, pump, idle):
     assert w.cut_link.isVisible()
     w.cut_link.click()
     pump()
-    assert w.cut_row.isVisible()
+    assert w.cut_row.isVisible() and w.cut_link.isVisible() and w.cut_link.isChecked()
     w.dl_cut_from.setText("0:05")
     w.dl_cut_to.setText("abc")
     pump()
@@ -118,7 +118,7 @@ def test_cut_fields(dl, pump, idle):
     idle(w)
     e = w.history.entries[0]
     assert abs(engine.probe(w.tools, Path(e["files"][0]))["duration"] - 7.5) < 0.2
-    w.dl_cut_whole.click()
+    w.cut_link.click()  # the link closes it again; the line in the section only says what will happen
     pump()
     assert not w.cut_row.isVisible() and w.dl_cut_from.text() == ""
 
@@ -306,7 +306,9 @@ def test_audio_and_subtitles_only_when_the_video_has_a_choice(window, pump, serv
     assert w.av_link.isVisible() and w.av_box.isHidden(), "tucked behind the link"
     w.av_link.click()
     pump()
-    assert w.av_box.isVisible() and w.av_link.isHidden()
+    assert w.av_box.isVisible() and w.av_link.isVisible() and w.av_link.isChecked(), \
+        "the link stays where it was, marked open, so it can close the section again"
+    assert w.av_link.text().endswith("▴")
     assert _items(w.dl_audio) == ["English (original)", "Español (AI dub)"]
     assert _items(w.dl_subs) == ["None", "English"]
     assert w.dl_burn.isHidden() and w.av_hint.isHidden(), "nothing to say until subtitles are picked"
@@ -323,10 +325,18 @@ def test_audio_and_subtitles_only_when_the_video_has_a_choice(window, pump, serv
     assert w._av_sub() is None and not w._av_burn()
     w.seg.set("video", emit=True)
     pump()
-    w.av_close.click()
+    assert w.av_state.text().endswith("English subtitles, burned in"), w.av_state.text()
+    w.av_link.click()
     pump()
     assert w.av_box.isHidden() and w.av_link.isVisible()
     assert w._av_audio() is None and w._av_sub() is None and not w.dl_burn.isChecked(), "closing = the defaults"
+    w.av_link.click()
+    pump()
+    w.dl_subs.setCurrentIndex(w.dl_subs.findText("English"))
+    w.av_link.click()  # the link closes it too, the same way
+    pump()
+    assert w.av_box.isHidden() and not w.av_link.isChecked() and w.av_link.text().endswith("▾")
+    assert w._av_sub() is None
 
 
 def test_only_subtitles_or_only_dubs(window, pump, server, monkeypatch):
@@ -653,3 +663,123 @@ def test_clearing_the_link_closes_the_card_at_once(window, pump, monkeypatch):
     gate.set()
     pump(1)
     assert w.preview.isHidden() and w.info is None
+
+
+def test_clipboard_suggests_media_links_and_respects_dismiss(window, pump, monkeypatch):
+    """Only links that look like videos are offered by themselves, and a dismissed one stays dismissed."""
+    from kutu_app import ui
+    copied = {"text": "https://github.com/MMT-Software/kutu/releases/tag/v2.0.2"}
+
+    class FakeClipboard:  # the real one is shared with the whole PC (and the other tests)
+        def text(self):
+            return copied["text"]
+    monkeypatch.setattr(ui.QApplication, "clipboard", staticmethod(lambda: FakeClipboard()))
+    window._check_clipboard()
+    assert not window.banner.isVisibleTo(window), "a GitHub page isn't a video"
+    window.open_download("video")
+    pump()
+    assert window.url.text() == "", "nor is it pasted in by itself"
+    window.go(ui.PAGE_HOME)
+    copied["text"] = "https://www.youtube.com/watch?v=abc"
+    monkeypatch.setattr(window, "_fetch_info", lambda: None)  # no real lookups in this test
+    window._check_clipboard()
+    assert window.banner.isVisibleTo(window) and window.banner.property("url") == copied["text"]
+    window._banner_dismiss()
+    window.open_download("video")
+    pump()
+    assert window.url.text() == "", "you dismissed it, so it isn't pasted in anyway"
+    window.paste_url()  # pasting by hand always works
+    assert window.url.text() == copied["text"]
+    assert engine.likely_media_url("https://m.youtube.com/watch?v=1") and engine.likely_media_url("https://x.com/a/status/1")
+    assert engine.likely_media_url("https://example.com/clip.MP4?x=1")
+    assert not engine.likely_media_url("https://notyoutube.com/a") and not engine.likely_media_url("hello")
+
+
+def test_confetti_falls_in_front_of_folder_button(window, pump):
+    from PySide6.QtCore import QPoint, QRect
+    from PySide6.QtGui import QColor
+    from kutu_app import ui
+
+    window.go(ui.PAGE_DOWNLOAD)
+    panel = window.dl_status
+    panel.set("done_one", 100, "clip.mp4")
+    panel.show_btn.show()
+    pump(0.5)
+    assert panel.show_btn.isVisible()
+    box = QRect(panel.mapTo(window, QPoint()), panel.size())
+    button = panel.show_btn.mapTo(window, panel.show_btn.rect().center())
+    c = ui.Confetti(window, box, count=2)
+    c.timer.stop()
+    # Aim two adjacent pieces at the button to catch alternating layers.
+    cyan = QColor("#00ffff")
+    for i, bit in enumerate(c.bits):
+        bit.update(delay=0, peak=0.4, height=50, reach=0, spin=0, phase=0,
+                   offset=button.x() - box.center().x() + 24 * i,
+                   size=6, color=cyan, end=2)
+
+    # Just after launch the pieces are still behind the top edge.
+    c.t = 0.001
+    launch = c.grab().toImage()
+    scale = launch.devicePixelRatio()
+    y = round((c.box.top() + 8) * scale)
+    assert all(launch.pixelColor(x, y).alpha() == 0 for x in range(launch.width()))
+    # At this point both pieces have descended to the button's center line.
+    fall = 0.18 + (50 + button.y() - box.top()) / (box.height() + 84)
+    c.t = 0.4 + fall
+    for bit in c.bits:
+        bit["phase"] = -7 * c.t  # zero sideways drift at the sampled instant
+    c.update()
+    frame = window.grab().toImage()
+    for i in range(2):
+        x = round((button.x() + 24 * i) * scale)
+        assert frame.pixelColor(x, round(button.y() * scale)) == cyan
+    c.deleteLater()
+
+
+def test_confetti_is_small_and_lets_clicks_through(window, pump, monkeypatch):
+    from kutu_app import ui
+    from PySide6.QtCore import QRect
+    c = ui.Confetti(window, QRect(100, 100, 400, 80))
+    assert c.testAttribute(Qt.WA_TransparentForMouseEvents)
+    pump(0.5)
+    assert c.isVisible(), "stays long enough to see"
+    pump(2.2)
+    assert all(not isinstance(x, ui.Confetti) for x in window.children()), "gone after a second"
+    # only when you can see it: a window in the background gets none
+    monkeypatch.setattr(window, "isActiveWindow", lambda: False)
+    window._confetti = None
+    window._celebrate(window.dl_status)
+    assert window._confetti is None
+
+
+def test_cut_section_says_what_will_happen(dl, pump):
+    w = dl()
+    w.summary["duration"] = 60.0
+    w.cut_link.click()
+    pump()
+    assert w.dl_cut_state.text() == "Kutu will download all of it"
+    w.dl_cut_from.setText("0:05")
+    w.dl_cut_to.setText("0:42")
+    pump()
+    assert w.dl_cut_state.text() == "Kutu will download 37 seconds of it"
+    w.dl_cut_to.setText("")
+    w.summary["duration"] = None
+    w._update_dl_button()
+    assert w.dl_cut_state.text() == "Kutu will download from 0:05 to the end"
+    w.dl_cut_to.setText("abc")
+    pump()
+    assert w.dl_cut_state.text() == "", "a typo is shown in red on the box; no claim about what happens"
+    assert not isinstance(w.dl_cut_state, type(w.cut_link)), "it's a line of text, not a button"
+
+
+def test_warning_toasts_show_the_whole_message(window, pump):
+    window.go(2)
+    pump()
+    window.toasts.push(False, window.t("subs_missing_title"), window.t("subs_missing"), "", window.t("close"),
+                       lambda: None, 2, seconds=10)
+    pump(0.3)
+    t = window.toasts.toasts[-1]
+    assert t.note.isVisible() and t.note.text() == window.t("subs_missing")
+    need = t.note.heightForWidth(t.note.width())
+    assert t.note.height() >= need, "the message wraps onto more lines instead of being cut off"
+    assert t.height() >= t.layout().heightForWidth(t.width())

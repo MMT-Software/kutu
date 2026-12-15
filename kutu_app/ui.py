@@ -10,7 +10,7 @@ from typing import Callable, Optional
 from urllib.parse import urlparse
 
 import shiboken6
-from PySide6.QtCore import QEvent, QLocale, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QLocale, QPoint, QRect, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QMessageBox as _QMB,
@@ -29,8 +29,8 @@ from .i18n import META, STRINGS, Tr, languages
 from .style import build_qss, dark_palette, load_fonts, use_clear_letters
 from .tools import APPROX_MB, Tools, http_bytes, is_offline, short_version
 from .widgets import (
-    ActivityPill, Banner, Responsive, ToastStack, Card, DropZone, ElidedLabel, FadeStack, FlowLayout, FileList, HelpDot, SizeLimit, HistoryList, HistoryRow, MAX_FILES, PlaylistPicker, PrimaryButton, Toggle, field, LogDialog, Segmented, StatusPanel, Tile, asset, jpeg_thumb, muted,
-    pixmap_from_bytes, repolish, speak,
+    ActivityPill, Banner, Confetti, Responsive, ToastStack, Card, DropZone, ElidedLabel, FadeStack, FlowLayout, FileList, HelpDot, SizeLimit, HistoryList, HistoryRow, MAX_FILES, PlaylistPicker, PrimaryButton, Toggle, field, LogDialog, Segmented, StatusPanel, Tile, asset, jpeg_thumb, muted,
+    animations_on, pixmap_from_bytes, repolish, speak,
 )
 
 PAGE_SETUP, PAGE_HOME, PAGE_DOWNLOAD, PAGE_CONVERT, PAGE_SETTINGS = range(5)
@@ -183,6 +183,7 @@ class KutuWindow(QMainWindow):
         self.info_proc: Optional[subprocess.Popen] = None
         self.clip_filled = ""
         self.clip_dismissed = ""
+        QApplication.clipboard().dataChanged.connect(lambda: QTimer.singleShot(0, self._clipboard_changed))
         self.files: list[dict] = []   # convert page: up to MAX_FILES
         self.batches: dict[str, dict] = {}
         self.sessions: dict[int, dict] = {}
@@ -644,7 +645,8 @@ class KutuWindow(QMainWindow):
         self.cut_link.setObjectName("link")
         self.cut_link.setCursor(Qt.PointingHandCursor)
         self.cut_link.setIcon(QIcon(asset("cut.svg")))
-        self.cut_link.clicked.connect(lambda: self._set_dl_cut(True))
+        self.cut_link.setCheckable(True)  # stays where it is: orange while open, click again to close
+        self.cut_link.clicked.connect(lambda on: self._set_dl_cut(on))
         line2.addWidget(self.cut_link)
         # audio and subtitles: behind a link too, and only offered when the video has a choice
         self._av_open = False
@@ -652,7 +654,8 @@ class KutuWindow(QMainWindow):
         self.av_link.setObjectName("link")
         self.av_link.setCursor(Qt.PointingHandCursor)
         self.av_link.setIcon(QIcon(asset("subtitles.svg")))
-        self.av_link.clicked.connect(lambda: self._set_av(True))
+        self.av_link.setCheckable(True)
+        self.av_link.clicked.connect(lambda on: self._set_av(on))
         self.av_link.hide()
         line2.addWidget(self.av_link)
         line2.addStretch(1)
@@ -677,14 +680,11 @@ class KutuWindow(QMainWindow):
             e.setFixedWidth(96)
             e.returnPressed.connect(self.start_download)
             e.textChanged.connect(lambda _t: self._update_dl_button())
-        self.dl_cut_whole = QPushButton()
-        self.dl_cut_whole.setObjectName("link")
-        self.dl_cut_whole.setCursor(Qt.PointingHandCursor)
-        self.dl_cut_whole.clicked.connect(lambda: self._set_dl_cut(False))
+        self.dl_cut_state = muted()  # says what will happen; the link above opens and closes the section
         for w in (self.dl_cut_from_label, self.dl_cut_from, self.dl_cut_to_label, self.dl_cut_to):
             cr.addWidget(w)
         cr.addStretch(1)
-        cr.addWidget(self.dl_cut_whole)
+        cr.addWidget(self.dl_cut_state)
         cv.addLayout(cr)
         self.dl_cut_tip = muted()
         self.dl_cut_tip.setObjectName("tiny")
@@ -713,11 +713,10 @@ class KutuWindow(QMainWindow):
             w.layout().setContentsMargins(0, 0, 0, 0)
             ar.addWidget(w)
         ar.addStretch(1)
-        self.av_close = QPushButton()
-        self.av_close.setObjectName("link")
-        self.av_close.setCursor(Qt.PointingHandCursor)
-        self.av_close.clicked.connect(lambda: self._set_av(False))
-        ar.addWidget(self.av_close, 0, Qt.AlignTop)
+        self.av_state = muted()
+        self.av_state.setWordWrap(True)
+        self.av_state.setAlignment(Qt.AlignRight | Qt.AlignTop)
+        ar.addWidget(self.av_state, 1, Qt.AlignTop)
         av.addLayout(ar)
         self.dl_burn = Toggle()
         self.dl_burn.toggled.connect(lambda _on: self._update_av())
@@ -1170,11 +1169,9 @@ class KutuWindow(QMainWindow):
         self.dl_force.setText(t("fit_force_dl"))
         self.dl_fit.retranslate(t)
         self.edit_friendly.setText(t("edit_friendly"))
-        self.cut_link.setText(" " + t("cut_link"))
-        self.av_link.setText(" " + t("av_link"))
+        self._render_section_links()
         self.av_audio_label.setText(t("av_audio").upper())
         self.av_subs_label.setText(t("av_subs").upper())
-        self.av_close.setText(t("av_close"))
         self.dl_burn.setText(t("av_burn"))
         self._fill_av()
         self.pv_retry.setText(" " + t("setup_retry"))
@@ -1186,7 +1183,6 @@ class KutuWindow(QMainWindow):
         self.dl_cut_from.setPlaceholderText("0:00")
         if not self.dl_cut_to.placeholderText():
             self.dl_cut_to.setPlaceholderText(t("cut_end"))
-        self.dl_cut_whole.setText(t("cut_dl_whole"))
         self.dl_cut_tip.setText(t("cut_tip"))
         self.ef_help.setToolTip(t("edit_friendly_tip"))
         self.size_note.setText(t("size_note"))
@@ -1332,12 +1328,8 @@ class KutuWindow(QMainWindow):
         self._apply_mode()
         if url:
             self.url.setText(url)
-        elif not self.url.text().strip():
-            clip = QApplication.clipboard().text().strip()
-            if engine.looks_like_url(clip):
-                self.clip_filled = clip
-                self.url.setText(clip)
-                self.clip_note.show()
+        else:
+            self._fill_from_clipboard()
         self.go(PAGE_DOWNLOAD)
         self.url.setFocus()
 
@@ -1358,8 +1350,25 @@ class KutuWindow(QMainWindow):
         super().changeEvent(e)
         if e.type() in (QEvent.ActivationChange, QEvent.WindowStateChange):
             self._mark_seen()
-        if e.type() == QEvent.ActivationChange and self.isActiveWindow() and self.stack.currentIndex() == PAGE_HOME:
+        if e.type() == QEvent.ActivationChange and self.isActiveWindow():
+            self._clipboard_changed()
+
+    def _clipboard_changed(self):
+        """Something new was copied, or you came back to Kutu: suggest it on Home, or fill the empty link
+        field on the Download page. Never while Kutu is in the background, never over a link you typed."""
+        if not self.isActiveWindow():
+            return
+        if self.stack.currentIndex() == PAGE_HOME:
             self._check_clipboard()
+        elif self.stack.currentIndex() == PAGE_DOWNLOAD:
+            self._fill_from_clipboard()
+
+    def _fill_from_clipboard(self):
+        clip = QApplication.clipboard().text().strip()
+        if not self.url.text().strip() and engine.likely_media_url(clip) and clip != self.clip_dismissed:
+            self.clip_filled = clip
+            self.url.setText(clip)
+            self.clip_note.show()
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -1373,7 +1382,7 @@ class KutuWindow(QMainWindow):
 
     def _check_clipboard(self):
         clip = QApplication.clipboard().text().strip()
-        if engine.looks_like_url(clip) and clip != self.clip_dismissed and clip != self.url.text().strip():
+        if engine.likely_media_url(clip) and clip != self.clip_dismissed and clip != self.url.text().strip():
             self.banner.setProperty("url", clip)
             self.banner_url.setText(short_url(clip))
             self.banner_url.setToolTip(clip)
@@ -1413,6 +1422,8 @@ class KutuWindow(QMainWindow):
             self.clip_note.hide()
         self.url_tip.setVisible(not text.strip())
         before, self._url_before = getattr(self, "_url_before", ""), text
+        if not text.strip() and before.strip() and before.strip() == self.clip_filled:
+            self.clip_dismissed = self.clip_filled  # you cleared what Kutu filled in: don't offer it again
         if not text.strip() or abs(len(text) - len(before)) > 1:
             self._fetch_now()  # cleared or pasted: no need to wait for more typing
         else:
@@ -1576,7 +1587,8 @@ class KutuWindow(QMainWindow):
         self.name_box.setVisible(not s["playlist"])  # playlists keep their original names
         if s["playlist"] and self.cut_row.isVisible():
             self._set_dl_cut(False)
-        self.cut_link.setVisible(not self.cut_row.isVisible() and self._dl_cut_allowed())
+        self.cut_link.setVisible(self._dl_cut_allowed())
+        self._render_section_links()
         self.dl_cut_to.setPlaceholderText(engine.fmt_duration(s.get("duration")) or self.t("cut_end"))
         self._fill_formats()
         self._fill_quality()
@@ -1720,7 +1732,8 @@ class KutuWindow(QMainWindow):
 
     def _set_dl_cut(self, on: bool):
         self.cut_row.setVisible(on)
-        self.cut_link.setVisible(not on and self._dl_cut_allowed())
+        self.cut_link.setVisible(self._dl_cut_allowed())
+        self._render_section_links()
         if on:
             self.dl_cut_from.setFocus(Qt.TabFocusReason)
         else:
@@ -1823,6 +1836,14 @@ class KutuWindow(QMainWindow):
             return False, False
         return bool(s.get("audio_tracks")), self.seg.value == "video" and bool(s.get("subs"))
 
+    def _render_section_links(self):
+        """▾ closed, ▴ open (and orange): the link is also how you close its section again."""
+        for btn, key, icon, on in ((self.cut_link, "cut_link", "cut", self.cut_row.isVisibleTo(self.cut_row.parentWidget())),
+                                   (self.av_link, "av_link", "subtitles", self._av_open)):
+            btn.setChecked(on)
+            btn.setText(f" {self.t(key)}  {'▴' if on else '▾'}")
+            btn.setIcon(QIcon(asset(f"{icon}_on.svg" if on else f"{icon}.svg")))
+
     def _set_av(self, on: bool):
         self._av_open = on
         if not on:  # closing it means: original audio, no subtitles
@@ -1847,7 +1868,8 @@ class KutuWindow(QMainWindow):
         has_a, has_s = self._av_has()
         if not (has_a or has_s):
             self._av_open = False
-        self.av_link.setVisible((has_a or has_s) and not self._av_open)
+        self.av_link.setVisible(has_a or has_s)
+        self._render_section_links()
         self.av_box.setVisible(self._av_open)
         self.av_audio_field.setVisible(has_a)
         self.av_subs_field.setVisible(has_s)
@@ -1893,9 +1915,40 @@ class KutuWindow(QMainWindow):
         self.dl_name_hint.show()
 
     @safe
+    def _section_states(self):
+        """The line in each open section that says what Kutu will do with it."""
+        t = self.t
+        cut, err, _ = self._dl_cut()
+        dur = (self.summary or {}).get("duration")
+        text = ""
+        if not err:
+            a, b = cut or (0.0, None)
+            b = b if b is not None else dur
+            if not a and (b is None or (dur and b >= dur)):
+                text = t("cut_sum_whole")
+            elif b is None:
+                text = t("cut_sum_from", a=engine.fmt_duration(a) or "0:00")
+            else:
+                n = round(b - a)
+                length = engine.fmt_duration(n) if n >= 60 else t("cut_sum_secs", n=n)
+                text = t("cut_sum_part", len=length)
+        self.dl_cut_state.setText(text)
+        has_a, has_s = self._av_has()
+        parts = []
+        if has_a:
+            parts.append(t("av_sum_orig") if self.dl_audio.currentIndex() <= 0
+                         else t("av_sum_audio", name=self.dl_audio.currentText()))
+        if has_s:
+            sub = self._av_sub()
+            parts.append(t("av_sum_nosubs") if not sub else
+                         t("av_sum_burn" if self.dl_burn.isChecked() else "av_sum_subs", name=self.dl_subs.currentText()))
+        line = ", ".join(parts)
+        self.av_state.setText(line[:1].upper() + line[1:])
+
     def _update_dl_button(self):
         if not hasattr(self, "dl_btn"):
             return
+        self._section_states()
         self._update_name_hint()
         t = self.t
         fmt = (self.format.currentData() or "").upper()
@@ -2962,10 +3015,21 @@ class KutuWindow(QMainWindow):
         else:
             ctx["panel"].set("done_many", 100, str(len(files)))
         ctx["panel"].show_btn.show()
+        if files and (b is None or b["left"] <= 0) and ctx["entry"].get("kind") in ("video", "audio"):
+            self._celebrate(ctx["panel"])
         if ctx["page"] == PAGE_DOWNLOAD and ctx.get("sig"):
             self.done_sigs[ctx["sig"]] = ctx["id"]
             self._update_dl_button()
         self._result_elsewhere(ctx, True, Path(files[0]).name if len(files) == 1 else self.t("done_many", n=len(files)))
+
+    def _celebrate(self, panel):
+        """A few bits of confetti from the "Done!" line. Only when you can see it, once per download or batch,
+        and never when Windows' animation effects are turned off."""
+        if not (self.isVisible() and not self.isMinimized() and self.isActiveWindow() and panel.isVisible()):
+            return
+        if not animations_on():
+            return
+        self._confetti = Confetti(self, QRect(panel.mapTo(self, QPoint(0, 0)), panel.size()))
 
     def _on_failed(self, key: str, detail: str):
         ctx = self.job_ctx
