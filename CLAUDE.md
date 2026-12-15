@@ -12,8 +12,9 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
 
 - Repo: github.com/MMT-Software/kutu (moved from MMT-ElectriX/kutu on Dec 6, 2026; GitHub redirects the old name)
 - Website: mmt-software.github.io/kutu (English) and /kutu/tr/ (Turkish), served from `docs/`
-- Latest release: 2.0.0 (Dec 14, 2026: custom file names, audio dubs and subtitles, thumbnails and covers,
-  channel links, PNG frames). Everything on `main` since then goes out with the next version.
+- Latest release: 2.0.1 (Dec 15, 2026: fixes from an outside review: same-title playlist videos, outside
+  yt-dlp settings ignored, MJPEG videos, video and SRT share a free name, stricter times, single-instance lock).
+  2.0.0 (Dec 14) brought custom file names, dubs and subtitles, thumbnails and covers, channel links, PNG frames. Everything on `main` since then goes out with the next version.
 
 ## Who does what
 
@@ -89,10 +90,10 @@ Follow `RELEASING.md`: bump `__version__` in `kutu_app/__init__.py` and the vers
 download buttons (a test checks they match), push, wait for green, tag `vX.Y.Z`,
 GitHub makes a draft release, write the notes, publish. Installed copies offer the update by themselves.
 
-## Status (Dec 10, 2026)
+## Status (Dec 14, 2026)
 
 - WinGet: submitted as `MMT-ElectriX.Kutu` (microsoft/winget-pkgs #498130), waiting for a moderator.
-- AlternativeTo: submitted, waiting.
+- AlternativeTo: submitted Dec 5, updated for 2.0.0 and paid for priority review on Dec 14 (1-2 business days).
 - Code signing: not signed yet. Plan: apply to SignPath Foundation (free, needs 2FA on GitHub);
   fallback is Certum's Open Source certificate.
 - Google: site crawled but not indexed yet. Bing: discovered, not crawled yet.
@@ -103,7 +104,7 @@ Done in Dec 2026: the website and README now lead with the creator angle ("A fre
 make videos", "Tailored for editors"), the FAQ covers age-restricted videos, and the personal note is the
 same on the site and in the README (he wrote the final text; change it only when he asks).
 
-Built for 2.0.0 so far (on `main`, not released): grey "Not installed" on the setup page; custom file
+In 2.0.0 (released Dec 14, 2026): grey "Not installed" on the setup page; custom file
 names (field under the preview card, final name shown under it, history keeps original title and link);
 quality names like YouTube's (a wide 1920x864 is "1080p", shrinking fits the 16:9 frame of that quality);
 "Try again" under a failed preview; FAQ entry on "1080p Premium" (needs a Premium sign-in, so never);
@@ -123,8 +124,8 @@ its own. Playlist and channel rows show thumbnails with a button to save each on
 "Save frame" writes a full-size PNG into Images, named like "clip [frame 0m30s].png". HEIC is not in 2.0.0
 (he decided; still needs a real iPhone file before adding).
 
-1. 2.0.0, built one feature at a time (he agreed it's big enough for 2.0):
-   - The README and site go live the moment `main` is pushed, while people still download the last release.
-     So text about unreleased features (like "Your own file names") should be pushed with the release.
-2. When WinGet merges: add `winget install MMT-ElectriX.Kutu` to the README and the site, and a release
+- The README and site go live the moment `main` is pushed, while people still download the last release.
+  So text about unreleased features should be pushed with the release that has them.
+
+1. When WinGet merges: add `winget install MMT-ElectriX.Kutu` to the README and the site, and a release
    workflow step that submits new versions to WinGet automatically.

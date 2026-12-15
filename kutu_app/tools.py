@@ -252,7 +252,7 @@ class Tools:
         start: it's 100 MB and nothing needs to wait for it. on_msg(key, detail)."""
         if self.ytdlp:
             on_msg("upd_ytdlp", "")
-            code, out = _run([self.ytdlp, "-U"], timeout=180)
+            code, out = _run([self.ytdlp, "--ignore-config", "-U"], timeout=180)
             if "Updated yt-dlp to" in out:
                 ver = out.split("Updated yt-dlp to", 1)[1].strip().split()[0]
                 on_msg("upd_ytdlp_done", ver)

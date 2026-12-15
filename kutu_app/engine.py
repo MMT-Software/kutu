@@ -197,6 +197,18 @@ def unique_path(p: Path) -> Path:
         i += 1
 
 
+def unique_pair(p: Path, other: str) -> Path:
+    """A free name for a file and its companion (video + subtitles): 'Clip (2).mp4' with 'Clip (2).srt',
+    never the video next to someone else's old 'Clip.srt'. p may already carry a ' (2)' from unique_path."""
+    m = re.fullmatch(r"(.*) \((\d+)\)", p.stem)
+    base, i = (m.group(1), int(m.group(2))) if m else (p.stem, 1)
+    cand = p
+    while cand.exists() or cand.with_suffix(other).exists():
+        i += 1
+        cand = p.with_name(f"{base} ({i}){p.suffix}")
+    return cand
+
+
 def looks_like_url(text: str) -> bool:
     return bool(re.match(r"^\s*https?://\S+\s*$", text or ""))
 
@@ -364,7 +376,8 @@ def probe(tools: Tools, path: Path) -> dict:
     try:
         out = subprocess.run(
             [tools.ffprobe, "-v", "error", "-show_entries",
-             "stream=codec_type,codec_name,width,height,r_frame_rate:format=duration", "-of", "json", str(path)],
+             "stream=codec_type,codec_name,width,height,r_frame_rate:stream_disposition=attached_pic:format=duration",
+             "-of", "json", str(path)],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             creationflags=NO_WINDOW, timeout=60,
         ).stdout
@@ -373,7 +386,8 @@ def probe(tools: Tools, path: Path) -> dict:
         return info
     for s in data.get("streams", []):
         t = s.get("codec_type")
-        if t == "video" and info["v"] is None and s.get("codec_name") not in ("mjpeg", "png"):  # skip cover art
+        cover = (s.get("disposition") or {}).get("attached_pic") == 1  # an MP3's or MP4's cover picture
+        if t == "video" and info["v"] is None and not cover:
             info["v"], info["w"], info["h"] = s.get("codec_name"), s.get("width"), s.get("height")
             try:
                 num, den = (s.get("r_frame_rate") or "0/1").split("/")
@@ -515,7 +529,7 @@ def fetch_info(tools: Tools, url: str, register: Callable[[subprocess.Popen], No
     """Metadata only (title, thumbnail URL, every available format with sizes). Nothing is downloaded."""
     if not tools.ytdlp:
         raise KutuError("err_no_ytdlp")
-    cmd = [tools.ytdlp, "-J", "--no-playlist", "--flat-playlist", "--no-warnings", "--encoding", "utf-8"]
+    cmd = [tools.ytdlp, "-J", "--ignore-config", "--no-playlist", "--flat-playlist", "--no-warnings", "--encoding", "utf-8"]
     if items or is_channel_url(url):  # thousands of videos: the newest batch now, more when asked
         a, b = items or (1, CHANNEL_BATCH)
         cmd += ["--playlist-items", f"{a}-{b}"]
@@ -755,7 +769,7 @@ def _fetch_subs(runner: Runner, tools: Tools, work: Path, url: str, info: Option
     cmd = _ytdlp_base(tools, work) + ["--skip-download"] + _sub_args(sub) + _source_args(url, info, work)
     for attempt in range(2):
         tail = runner.run(cmd, check=False)
-        if any(work.glob("*.srt")) or attempt or "429" not in "\n".join(tail):
+        if any(work.rglob("*.srt")) or attempt or "429" not in "\n".join(tail):
             return
         runner.on_log("YouTube asked to slow down; trying the subtitles once more in a few seconds.")
         for _ in range(16):
@@ -767,7 +781,7 @@ def _take_subs(runner: Runner, work: Path, sub: Optional[dict], cut: Optional[tu
     """The downloaded subtitles, fitted to the cut and speed, or None (and a note) if the site sent none."""
     if not sub:
         return None
-    found = sorted(work.glob("*.srt"))
+    found = sorted(work.rglob("*.srt"))
     text = shift_srt(found[0].read_text(encoding="utf-8-sig", errors="replace"), cut, speed,
                      rolling=sub["kind"] != "uploaded") if found else ""
     for f in found:
@@ -937,7 +951,7 @@ def _embed_cover(runner: Runner, tools: Tools, path: Path, jpg: Path) -> None:
     """Put the thumbnail inside the file as its cover. If that fails, the file stays as it was."""
     out = path.with_name(path.stem + ".cover" + path.suffix)
     video = path.suffix.lower() == ".mp4"
-    args = ["-i", str(path), "-i", str(jpg), "-map", "0:v:0" if video else "0:a", "-map", "0:a?" if video else "1:0"]
+    args = ["-i", str(path), "-i", str(jpg), "-map", "0:V:0" if video else "0:a", "-map", "0:a?" if video else "1:0"]
     args += (["-map", "1:0", "-disposition:v:1", "attached_pic", "-movflags", "+faststart"] if video
              else ["-disposition:v:0", "attached_pic"])
     args += ["-c", "copy"]
@@ -962,8 +976,9 @@ def _ytdlp_base(tools: Tools, work: Path) -> list[str]:
         "--newline", "--progress", "--color", "no_color", "--encoding", "utf-8",
         "--progress-template", "download:KUTU|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(info.playlist_index)s|%(info.n_entries)s",
         "--print", "after_move:KUTUFILE|%(filepath)s",
-        "--no-mtime", "--windows-filenames", "--no-playlist", "--force-overwrites",
-        "-P", str(work), "-o", "%(title).150B.%(ext)s",
+        "--no-mtime", "--windows-filenames", "--no-playlist", "--force-overwrites", "--ignore-config",
+        # each video in a folder of its own: two playlist videos with the same title can't overwrite each other
+        "-P", str(work), "-o", "%(autonumber)s/%(title).150B.%(ext)s",
     ]
     if tools.ffmpeg:
         cmd += ["--ffmpeg-location", str(Path(tools.ffmpeg).parent)]
@@ -1128,7 +1143,7 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
                 f2 = _finish_video(runner, tools, f, edit_friendly or fmt == "mov", local_speed, fmt, local_cut,
                                    burn_srt)
                 f2, squeezed = fit_finished(runner, tools, f2, fmt, fit_mb, force)
-            cover = work / f"{f.stem}.jpg"
+            cover = f.parent / f"{f.stem}.jpg"  # yt-dlp saves it next to the video
             if fmt in COVER_FORMATS and not fit_mb and cover.is_file():
                 _embed_cover(runner, tools, f2, cover)
             p = probe(tools, f2)
@@ -1139,9 +1154,10 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
                 dest = custom_dest(outdir, name, fmt)
             else:
                 dest = unique_path(fit_path(outdir, f.stem, tags, fmt))
-            shutil.move(str(f2), dest)
             if srt and not burn:  # same name as the video, so editors and players pair them up
-                shutil.move(str(srt), unique_path(dest.with_suffix(".srt")))
+                dest = unique_pair(dest, ".srt")
+                shutil.move(str(srt), dest.with_suffix(".srt"))
+            shutil.move(str(f2), dest)
             out.append(dest)
         return out
     finally:
@@ -1175,7 +1191,7 @@ def _finish_video(runner: Runner, tools: Tools, path: Path, edit_friendly: bool,
     pre, length = _cut_input(cut, info["duration"])
 
     def build(vcodec: list[str]) -> list[str]:
-        args = pre + ["-i", str(path), "-map", "0:v:0?", "-map", "0:a:0?"]
+        args = pre + ["-i", str(path), "-map", "0:V:0?", "-map", "0:a:0?"]
         if info["v"]:
             if need_v:
                 vf = ["scale=trunc(iw/2)*2:trunc(ih/2)*2"]
@@ -1257,7 +1273,7 @@ def download_audio(runner: Runner, tools: Tools, url: str, outdir: Path, speed: 
             elif fit_mb:
                 f, squeezed = fit_finished(runner, tools, f, fmt, fit_mb, force)
             stem = f.stem[:-4] if f.stem.endswith(".fit") else f.stem
-            cover = work / f"{stem}.jpg"
+            cover = f.parent / f"{stem}.jpg"
             if fmt in COVER_FORMATS and cover.is_file():
                 _embed_cover(runner, tools, f, cover)
             tags = [cut_tag(cut), speed_tag(speed), f"{fit_mb:g}MB" if squeezed else ""]
@@ -1412,9 +1428,9 @@ def fit_media(runner: Runner, tools: Tools, src: Path, dest: Path, fmt: str, mb:
             log = str(dest.parent / "fit2pass")
             x264 = ["-c:v", "libx264", "-preset", "medium", "-b:v", f"{v}k", "-pix_fmt", "yuv420p",
                     "-passlogfile", log, "-vf", ",".join(vf)]
-            run_ffmpeg(runner, tools, inp + ["-map", "0:v:0"] + x264 + ["-pass", "1", "-an", "-f", "null", "-"],
+            run_ffmpeg(runner, tools, inp + ["-map", "0:V:0"] + x264 + ["-pass", "1", "-an", "-f", "null", "-"],
                        out_len, "st_fit_1")
-            args = inp + ["-map", "0:v:0", "-map", "0:a:0?"] + x264 + ["-pass", "2"]
+            args = inp + ["-map", "0:V:0", "-map", "0:a:0?"] + x264 + ["-pass", "2"]
             if info["a"]:
                 args += af + ["-c:a", "aac", "-b:a", f"{a}k"] + low_rate(a, "aac")
             if fmt in ("mp4", "mov"):
@@ -1536,8 +1552,11 @@ def parse_time(text: str) -> Optional[float]:
     if not text:
         return None
     parts = text.split(":")
-    if len(parts) > 3 or not all(re.fullmatch(r"\d+(\.\d+)?", p) for p in parts):
-        raise ValueError(text)
+    if len(parts) > 3 or not all(re.fullmatch(r"\d+", p) for p in parts[:-1]) \
+            or not re.fullmatch(r"\d+(\.\d+)?", parts[-1]):
+        raise ValueError(text)  # decimals only in the seconds
+    if any(float(p) >= 60 for p in parts[1:]):
+        raise ValueError(text)  # 1:90 or 1:75:00 is a typo; 90 alone means 90 seconds
     sec = 0.0
     for p in parts:
         sec = sec * 60 + float(p)
@@ -1606,7 +1625,7 @@ def _convert_media(runner: Runner, tools: Tools, src: Path, dest: Path, target: 
         mkv_ok = target == "mkv"  # MKV holds any codec: changing the box never needs a re-encode
         if speed == 1.0 and not cut and (mkv_ok or (info["v"] == "h264" and info["a"] in (None, "aac", "mp3"))):
             # already H.264/AAC: just re-box it (seconds instead of minutes, zero quality loss)
-            args += ["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy"]
+            args += ["-map", "0:V:0", "-map", "0:a:0?", "-c", "copy"]
             if target in ("mp4", "mov"):
                 args += ["-movflags", "+faststart"]
             args.append(str(dest))
@@ -1617,7 +1636,7 @@ def _convert_media(runner: Runner, tools: Tools, src: Path, dest: Path, target: 
             vf.insert(0, f"setpts=PTS/{speed:g}")
 
         def build(vcodec: list[str]) -> list[str]:
-            a = args + ["-map", "0:v:0", "-map", "0:a:0?", "-vf", ",".join(vf)] + vcodec
+            a = args + ["-map", "0:V:0", "-map", "0:a:0?", "-vf", ",".join(vf)] + vcodec
             if info["a"]:
                 a += af + ["-c:a", "aac", "-b:a", "192k"]
             if target in ("mp4", "mov"):

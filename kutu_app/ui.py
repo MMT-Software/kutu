@@ -3705,6 +3705,30 @@ def already_running() -> bool:
     return False
 
 
+def hold_instance_lock(wait: float = 10.0):
+    """Windows: the lock only one Kutu can hold (the installer also looks for it to see Kutu is open).
+    Two copies started at the same moment could both find no window to talk to; this way the second one
+    waits for the first, brings it forward and quits. Returns the lock, or None if another copy has it."""
+    import ctypes
+    import time
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = wintypes.HANDLE
+    k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    h = k32.CreateMutexW(None, True, "KutuAppMutex")
+    if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS: someone else made it first
+        return h
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        if k32.WaitForSingleObject(h, 250) in (0, 0x80):  # the other copy has closed: it's ours now
+            return h
+        if already_running():  # the other copy is up: it has been asked to show its window
+            break
+    k32.CloseHandle(h)
+    return None
+
+
 def listen_for_second_copy(w: QMainWindow):
     from PySide6.QtNetwork import QLocalServer
     QLocalServer.removeServer(SERVER_NAME)  # stale socket from a crash
@@ -3735,12 +3759,14 @@ def run():
     sys.excepthook = lambda *exc: log_error("unhandled", exc)  # errors in event handlers: logged, app keeps going
     if already_running():
         sys.exit(0)
-    if engine.IS_WIN:  # lets the installer/uninstaller see that Kutu is open and wait for it to close
+    if engine.IS_WIN:  # one Kutu at a time, before cleaning up: a second copy mustn't touch the first's files
         try:
-            import ctypes
-            app._mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "KutuAppMutex")
+            app._mutex = hold_instance_lock()
         except Exception:
-            pass
+            log_error("instance lock")
+            app._mutex = True
+        if app._mutex is None:
+            sys.exit(0)
     engine.clean_old_work()
     Tools().apply_staged()
     app.setApplicationName("Kutu")

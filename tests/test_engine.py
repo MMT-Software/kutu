@@ -1,4 +1,5 @@
 """Downloading, cutting, shrinking and converting, end to end with real yt-dlp/FFmpeg on generated media."""
+import os
 from pathlib import Path
 
 import pytest
@@ -181,7 +182,12 @@ def test_time_parsing(text, want):
     assert engine.parse_time(text) == want
 
 
-@pytest.mark.parametrize("text", ["abc", "1:2:3:4", "-5", "1:-2"])
+@pytest.mark.parametrize("text, want", [("90", 90), ("90:00", 5400), ("1:30.5", 90.5), ("1:59:59", 7199)])
+def test_time_parsing_keeps_what_people_type(text, want):
+    assert engine.parse_time(text) == want
+
+
+@pytest.mark.parametrize("text", ["abc", "1:2:3:4", "-5", "1:-2", "1:90", "1:99:99", "1:60", "1.5:30", "1:30.5:00"])
 def test_time_parsing_rejects(text):
     with pytest.raises(ValueError):
         engine.parse_time(text)
@@ -559,3 +565,79 @@ def test_save_frame(run, tools, media, tmp_path):
     with pytest.raises(engine.KutuError) as e:
         run(lambda r: engine.convert_file(r, tools, src, "frame", tmp_path, frame_at=600), expect_error=True)
     assert e.value.key == "err_frame_late"
+
+
+# ---------------------------------------------------------------- found in an outside review (Dec 2026)
+def test_same_titles_in_one_job_dont_overwrite_each_other(run, tools, server, media, tmp_path):
+    """Two picked videos with the same title used to land on the same temporary file: one was lost."""
+    import shutil
+    for folder, src in (("same_a", "clip_b.mp4"), ("same_b", "odd_size.mp4")):
+        (media / folder).mkdir(exist_ok=True)
+        if not (media / folder / "Episode.mp4").is_file():
+            shutil.copy(media / src, media / folder / "Episode.mp4")
+    links = [f"{server}/same_a/Episode.mp4", f"{server}/same_b/Episode.mp4"]
+    files, _ = run(lambda r: engine.download_video(r, tools, "https://www.youtube.com/@testchannel", tmp_path,
+                                                   items=links))
+    assert len(files) == 2 and len({f.name for f in files}) == 2
+    sizes = sorted(engine.probe(tools, f)["w"] for f in files)
+    assert sizes == [640, 641], "both videos, not one of them twice"
+
+
+def test_outside_ytdlp_settings_are_ignored(tools, tmp_path):
+    """A yt-dlp config file on the PC (maybe with --cookies-from-browser) must never apply to Kutu."""
+    import inspect
+    assert "--ignore-config" in engine._ytdlp_base(tools, tmp_path)
+    from kutu_app import tools as tools_module
+    src = inspect.getsource(engine)
+    info_line = next(l for l in src.splitlines() if "cmd = [tools.ytdlp" in l)  # the preview (fetch_info)
+    update_line = next(l for l in inspect.getsource(tools_module).splitlines() if '"-U"' in l)
+    assert "--ignore-config" in info_line and "--ignore-config" in update_line
+    assert src.count("tools.ytdlp,") == 2, "a new place starts yt-dlp: give it --ignore-config and add it here"
+
+
+def test_mjpeg_videos_are_videos_and_covers_are_not(run, tools, media, tmp_path):
+    import subprocess
+    avi = tmp_path / "camera.avi"
+    subprocess.run([tools.ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24", "-t", "1",
+                    "-c:v", "mjpeg", str(avi)], check=True)
+    p = engine.probe(tools, avi)
+    assert (p["v"], p["w"], p["h"]) == ("mjpeg", 320, 240)
+    f, _ = run(lambda r: engine.convert_file(r, tools, avi, "mp4", tmp_path / "out", 1.0, None))
+    assert engine.probe(tools, f[0])["w"] == 320
+
+    jpg, mp3 = tmp_path / "cover.jpg", tmp_path / "song.mp3"
+    subprocess.run([tools.ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=red:size=300x300", "-frames:v", "1",
+                    str(jpg)], check=True)
+    subprocess.run([tools.ffmpeg, "-v", "error", "-i", str(media / "song.wav"), "-i", str(jpg), "-map", "0:a",
+                    "-map", "1:0", "-c:a", "libmp3lame", "-c:v", "mjpeg", "-disposition:v:0", "attached_pic",
+                    str(mp3)], check=True)
+    p = engine.probe(tools, mp3)
+    assert p["v"] is None and p["a"] == "mp3", "an MP3's cover picture isn't a video"
+
+
+def test_video_and_subtitles_get_the_same_free_name(tmp_path):
+    (tmp_path / "Clip.srt").write_text("someone else's subtitles")
+    assert engine.unique_pair(tmp_path / "Clip.mp4", ".srt").name == "Clip (2).mp4"
+    (tmp_path / "Clip (2).mp4").write_text("x")
+    assert engine.unique_pair(tmp_path / "Clip (2).mp4", ".srt").name == "Clip (3).mp4"
+    assert engine.unique_pair(tmp_path / "Fresh [1080p].mp4", ".srt").name == "Fresh [1080p].mp4"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the lock is Windows' own")
+def test_a_second_copy_started_at_the_same_time_gives_way(tmp_path):
+    """Two Kutus started together could both miss each other, and the second would clean up the first's
+    downloads. The first holds a lock; a second one can't get it while the first is open."""
+    import subprocess
+    import sys
+    from kutu_app import ui
+    h = ui.hold_instance_lock(wait=0)
+    if not h:
+        pytest.skip("Kutu itself is open on this PC, so it holds the lock")
+    try:
+        code = ("import sys; sys.path.insert(0, %r); from kutu_app import ui; "
+                "print(ui.hold_instance_lock(wait=1) is None)" % str(Path(engine.__file__).parent.parent))
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60).stdout
+        assert out.strip().endswith("True"), out
+    finally:
+        import ctypes
+        ctypes.windll.kernel32.CloseHandle(h)
