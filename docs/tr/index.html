@@ -74,7 +74,7 @@
         <h2>Arşiv için değil, edit için</h2>
         <p>Çoğu video indirme programı seni ilgilendirmeyen yüzlerce ayarla geliyor. Kutu ise bir video üzerinde çalışırken bir klip indirmeye ihtiyacın olduğu an için geliştirildi. Kutu'yu sosyal medyada içerik üreten biri yaptı, bütün ayarlar da içerik üreten birinin seçeceği şekilde tasarlandı.</p>
       </div>
-      <div class="trio">
+      <div class="trio four">
         <div>
           <h3>Edite hazır</h3>
           <p>Videolar H.264 ve AAC ses olarak indirilir, böylece başka bir formata dönüştürmeye gerek kalmadan her edit programında açabilirsin. 1440p ve 4K kendi çözünürlüğünde kalır.</p>
@@ -86,6 +86,10 @@
         <div>
           <h3>Hesaba giriş yok</h3>
           <p>Kutu senden asla bir hesaba giriş yapmanı istemez ve tarayıcının çerezlerini asla okumaz. Kendi hesabınla video indirmek, hesabının işaretlenmesine ya da kısıtlanmasına yol açabilir. Bunun bir yan etkisi var: gizli videoları, kanal üyelerine özel videoları ya da yaş sınırlı videoları Kutu ile indiremezsin.</p>
+        </div>
+        <div>
+          <h3>Sitelere ayak uydurur</h3>
+          <p>YouTube, TikTok ve Instagram sık sık bir şeyleri değiştirir, video indirme programlarını bozan da budur. Kutu, bu siteleri okuyan yt-dlp'yi açılırken ve birkaç saatte bir kendiliğinden günceller. Böylece bir düzeltme çıktığında Kutu'nun yeni sürümünü beklemene gerek kalmaz. FFmpeg ve Deno da günde bir kez güncellenir.</p>
         </div>
       </div>
     </section>
@@ -213,7 +217,11 @@
         </details>
         <details>
           <summary>Hangi sitelerde çalışıyor?</summary>
-          <div><p><a href="https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md">yt-dlp'nin desteklediği</a> her sitede, yani binden fazla sitede. Bir site birden çalışmayı bırakırsa genelde o site bir şeyi değiştirmiştir. Kutu yt-dlp'yi kendisi günceller. Beklemek istemezsen Ayarlar'da <strong>Güncellemeleri denetle</strong> düğmesi var.</p></div>
+          <div><p><a href="https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md">yt-dlp'nin desteklediği</a> her sitede, yani binden fazla sitede.</p></div>
+        </details>
+        <details>
+          <summary>YouTube bir şeyi değiştirince Kutu çalışmayı bırakır mı?</summary>
+          <div><p>Bazen, kısa bir süreliğine. Bir site bir şeyi değiştirdiğinde, Kutu'nun siteleri okumak için kullandığı yt-dlp bir düzeltme yayınlayana kadar o siteden indirmeler başarısız olabilir. Kutu bu düzeltmeyi yeni bir Kutu sürümüne gerek kalmadan kendiliğinden alır. Beklemek istemezsen Ayarlar'da <strong>Güncellemeleri denetle</strong> düğmesi var.</p></div>
         </details>
         <details>
           <summary>YouTube "Bot olmadığınızı onaylamak için oturum açın" diyor. Ne yapmalıyım?</summary>
@@ -259,7 +267,7 @@
           <p>Yani Kutu, bir içerik üreticisi tarafından içerik üreticileri için yapıldı. Edit yaparken Kutu'da bir hatayla karşılaşırsan <a href="https://github.com/MMT-Software/kutu/issues">bana yaz</a>.</p>
         </div>
         <figure>
-          <img class="shot" src="../site/img/kutu-2025.webp" width="1056" height="526" loading="lazy" alt="2025'teki ilk Kutu: dört düğmeli küçük bir pencere">
+          <img class="shot" src="../site/img/kutu-2025.webp" width="1038" height="507" loading="lazy" alt="2025'teki ilk Kutu: dört düğmeli küçük bir pencere">
           <figcaption>2025'teki ilk Kutu.</figcaption>
         </figure>
       </div>

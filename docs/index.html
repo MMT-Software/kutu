@@ -74,7 +74,7 @@
         <h2>Tailored for editors</h2>
         <p>Most downloaders come with hundreds of settings that don't matter to someone grabbing a clip for an edit. Kutu is built for the moment you're working on a video and need a clip from somewhere, fast and simple. It was made by a social media creator, and every default is the one an editor would need.</p>
       </div>
-      <div class="trio">
+      <div class="trio four">
         <div>
           <h3>Ready for your timeline</h3>
           <p>Videos come out as H.264 with AAC audio, so they open in any editor without converting them first. 1440p and 4K stay at their resolution.</p>
@@ -86,6 +86,10 @@
         <div>
           <h3>Your accounts stay out of it</h3>
           <p>Kutu never asks you to sign in and never reads your browser's cookies. Downloading through your account can get the channel you post with flagged. The catch is that private, members-only and age-restricted videos can't be downloaded with Kutu.</p>
+        </div>
+        <div>
+          <h3>Keeps up with the sites</h3>
+          <p>YouTube, TikTok and Instagram change things often, and that's what breaks downloaders. Kutu updates yt-dlp, the tool that reads those sites, by itself when it starts and every few hours. So when a fix comes out, you get it without waiting for a new version of Kutu. FFmpeg and Deno get updated too, once a day.</p>
         </div>
       </div>
     </section>
@@ -213,7 +217,11 @@
         </details>
         <details>
           <summary>Which sites work?</summary>
-          <div><p>Every site <a href="https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md">yt-dlp supports</a>, which is over a thousand. If a site suddenly stops working, it usually changed something. Kutu updates yt-dlp by itself, and Settings has a <strong>Check for updates</strong> button if you don't want to wait.</p></div>
+          <div><p>Every site <a href="https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md">yt-dlp supports</a>, which is over a thousand.</p></div>
+        </details>
+        <details>
+          <summary>Will Kutu stop working when YouTube changes something?</summary>
+          <div><p>Sometimes, for a short while. When a site changes, downloads from it can fail until yt-dlp, the tool Kutu uses to read sites, releases a fix. Kutu gets that fix by itself, without a new version of Kutu. Settings also has a <strong>Check for updates</strong> button if you don't want to wait.</p></div>
         </details>
         <details>
           <summary>YouTube says "Sign in to confirm you're not a bot". What now?</summary>
@@ -259,7 +267,7 @@
           <p>So Kutu is made by a creator, for creators. If something gets in the way of your editing, <a href="https://github.com/MMT-Software/kutu/issues">tell me</a>.</p>
         </div>
         <figure>
-          <img class="shot" src="site/img/kutu-2025.webp" width="1056" height="526" loading="lazy" alt="The first Kutu from 2025: a small window with four buttons">
+          <img class="shot" src="site/img/kutu-2025.webp" width="1038" height="507" loading="lazy" alt="The first Kutu from 2025: a small window with four buttons">
           <figcaption>The first Kutu, from 2025.</figcaption>
         </figure>
       </div>

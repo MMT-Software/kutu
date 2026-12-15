@@ -21,6 +21,7 @@ Most downloaders come with hundreds of settings that don't matter to someone gra
 - **Ready for your timeline.** Videos come out as H.264 with AAC audio, so they open in any editor without converting them first. 1440p and 4K stay at their resolution.
 - **The settings that matter.** Quality, format, the part you want and the size it should fit. They're all on one page, and the rest is already set up for you.
 - **Your accounts stay out of it.** Kutu never asks you to sign in and never reads your browser's cookies. Downloading through your account can get the channel you post with flagged. The catch is that private, members-only and age-restricted videos can't be downloaded with Kutu.
+- **Keeps up with the sites.** YouTube, TikTok and Instagram change things often, and that's what breaks downloaders. Kutu updates yt-dlp, the tool that reads those sites, by itself when it starts and every few hours. So when a fix comes out, you get it without waiting for a new version of Kutu. FFmpeg and Deno get updated too, once a day.
 
 ## What it does
 
@@ -104,7 +105,10 @@ The code is all here for anyone to read. Kutu doesn't track you and has no serve
 Edge and Windows trust a file once many people have downloaded it, and Kutu is new. It's not a sign that something was found in it. [Here's how to get past it](#if-your-browser-or-windows-stops-you); code signing will make it rarer.
 
 **Which sites work?**
-Every site [yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md), which is over a thousand. If a site suddenly stops working, it usually changed something; Kutu updates yt-dlp by itself, and Settings has a **Check for updates** button if you don't want to wait.
+Every site [yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md), which is over a thousand.
+
+**Will Kutu stop working when YouTube changes something?**
+Sometimes, for a short while. When a site changes, downloads from it can fail until yt-dlp, the tool Kutu uses to read sites, releases a fix. Kutu gets that fix by itself, without a new version of Kutu. Settings also has a **Check for updates** button if you don't want to wait.
 
 **How do I download only part of a video?**
 On the Download page, click **Download only part of it** under the preview and type the start and end, like `1:10` and `3:10`. Leave the first box empty to start at the beginning, or the second to go to the end.
