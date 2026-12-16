@@ -79,7 +79,9 @@ p + p { margin-top: 1em; }
 
 /* Sections */
 section { padding-block: clamp(64px, 9vw, 112px); }
-#why + #features { padding-top: 0; }  /* both are plain sections: one gap between them, not two */
+#why + #features { padding-top: 0; }
+footer .badge { display: inline-block; margin-top: 6px; }
+footer .badge img { display: block; }  /* both are plain sections: one gap between them, not two */
 .section-head { max-width: var(--read); }
 .section-head p { margin-top: 14px; font-size: 1.1rem; }
 

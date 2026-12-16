@@ -95,7 +95,8 @@ GitHub makes a draft release, write the notes, publish. Installed copies offer t
 ## Status (Dec 14, 2026)
 
 - WinGet: submitted as `MMT-ElectriX.Kutu` (microsoft/winget-pkgs #498130), waiting for a moderator.
-- AlternativeTo: submitted Dec 5, updated for 2.0.0 and paid for priority review on Dec 14 (1-2 business days).
+- AlternativeTo: live since Dec 16, 2026 (alternativeto.net/software/kutu). Its badge is in the README and the site
+  footer, served from our own copy (`docs/site/img/alternativeto.svg`) so the site still loads nothing from others.
 - Code signing: not signed yet. Plan: apply to SignPath Foundation (free, needs 2FA on GitHub);
   fallback is Certum's Open Source certificate.
 - Google: site crawled but not indexed yet. Bing: discovered, not crawled yet.

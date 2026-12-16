@@ -10,6 +10,8 @@
 
 <p align="center">For Windows 10 and 11 · <a href="https://mmt-software.github.io/kutu/">Website</a> · <a href="#install">How to install</a> · <a href="https://github.com/MMT-Software/kutu/releases">All versions</a> · <a href="#support-kutu">Support Kutu</a></p>
 
+<p align="center"><a href="https://alternativeto.net/software/kutu/about/?utm_source=badge&utm_medium=referral"><img src="docs/site/img/alternativeto.svg" width="183" alt="Kutu on AlternativeTo"></a></p>
+
 ![Kutu's home screen: Download video, Download audio, Convert a file, and a list of recent jobs](docs/home.png)
 
 Kutu means "box" in Turkish. It's one small app for the media chores that usually send you to five different websites, each with its own ads, limits and fake download buttons. Everything in Kutu is free, 4K included, and you won't find a single ad in it. The code is open, so anyone can check exactly what it does.
