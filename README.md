@@ -109,12 +109,12 @@ Compare the resulting hash with the one listed for `Kutu-Setup.exe` in `SHA256SU
 
 ### If your browser or Windows stops you
 
-Kutu is new and its releases aren't digitally signed yet, so Windows and some browsers may warn you that the installer isn't commonly downloaded. Always download Kutu from our official GitHub releases. If your security software identifies a specific threat, don't ignore it. Please let us know so we can investigate.
+Kutu is new and its releases aren't digitally signed yet, so Windows and some browsers may warn you that the installer isn't commonly downloaded. Always download Kutu from Kutu's official GitHub releases. If your security software identifies a specific threat, don't ignore it. Please let me know so I can investigate.
 
-- **Edge says "Kutu-Setup.exe isn't commonly downloaded"** and leaves it unfinished. If you downloaded it from our official GitHub releases and this is the only warning, open your downloads (Ctrl+J), point at the file and click **⋯**, then **Keep**. Click **Show more**, then **Keep anyway**.
+- **Edge says "Kutu-Setup.exe isn't commonly downloaded"** and leaves it unfinished. If you downloaded it from Kutu's official GitHub releases and this is the only warning, open your downloads (Ctrl+J), point at the file and click **⋯**, then **Keep**. Click **Show more**, then **Keep anyway**.
 - **Chrome warns that the file isn't commonly downloaded.** Open your downloads (Ctrl+J) and check the warning. If Chrome identifies the file as dangerous or malicious, don't run it.
 - **Windows says "Windows protected your PC"** when you run it. Click **More info** and check that the file is Kutu-Setup.exe. If you've verified your download and trust its source, you can choose **Run anyway**.
-- **Smart App Control blocks Kutu.** Windows doesn't offer a way to allow individual apps through Smart App Control. We're working on getting Kutu digitally signed. See our [code signing policy](#code-signing-policy).
+- **Smart App Control blocks Kutu.** Windows doesn't offer a way to allow individual apps through Smart App Control. I'm working on getting Kutu digitally signed. See Kutu's [code signing policy](#code-signing-policy).
 
 ## Responsible use
 
@@ -140,15 +140,12 @@ Every site [yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/suppor
 Sometimes, for a short while. When a site changes, downloads from it can fail until yt-dlp, the tool Kutu uses to read sites, releases a fix. Kutu gets that fix by itself, without a new version of Kutu. Settings also has a **Check for updates** button if you don't want to wait.
 
 **Downloads stopped working. What should I do?**
-
 Open Settings and click **Check for updates**. Kutu checks both itself and its helpers for available updates. If a helper needs repairing, you'll see a **Repair** button beside it.
 
 **Why does FFmpeg say "Update ready"?**
-
 The update has already been downloaded and verified. Kutu will start using it the next time you open the app, so it won't interrupt anything you're currently working on. If you keep Kutu in the system tray, quit it from there and open it again.
 
 **How do I report a problem?**
-
 Go to Settings → About → **Report a problem**. Kutu opens a GitHub issue draft with some useful technical details already filled in. Describe what happened and what you expected to happen. You can review and edit everything before posting.
 
 If you've found a security vulnerability, please [report it privately](https://github.com/MMT-Software/kutu/security) instead.
@@ -185,7 +182,7 @@ Windows Settings → Apps → Installed apps → Kutu → Uninstall. That remove
 
 ## Privacy
 
-Kutu doesn't track you. There are no accounts, analytics or servers of our own. Your download history, settings and logs stay on your computer.
+Kutu doesn't track you. It has no accounts, analytics or servers of its own. Your download history, settings and logs stay on your computer.
 
 Kutu connects to:
 
@@ -213,7 +210,7 @@ I'm MMT-ElectriX, a Turkish content creator, I'm not a programmer. Ever since I 
 
 In 2026 I rebuilt it from scratch with Claude, Anthropic's AI. Claude wrote the original code, I decided what Kutu should and shouldn't be, tested every version on my own PC and on a clean Windows install, and kept working until it became what I envisioned it to be.
 
-Today, I use both Claude and ChatGPT to develop Kutu, with each independently reviewing the other's work and I take responsibility for what gets published.
+Today, I use both Claude and ChatGPT to develop Kutu, with each independently reviewing the other's work, and I take responsibility for what gets published.
 
 More than 350 automated tests help catch problems before each release, covering everything from interrupted updates to the confetti animation, so you can rest easy.
 
