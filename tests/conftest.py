@@ -83,11 +83,25 @@ def media() -> Path:
             subprocess.run([ff, "-y", "-v", "error", *inp, *out, str(tmp)], check=True)
             _settle_file(tmp, MEDIA / name)
     for name, text in [*PLAYLISTS.items(), ("dub.en.srt", SUBS)]:
-        if not (MEDIA / name).is_file() or (MEDIA / name).read_text(encoding="utf-8") != text:
+        if not _has_text(MEDIA / name, text):
             tmp = MEDIA / f"tmp_{os.getpid()}_{name}"
             tmp.write_bytes(text.encode("utf-8"))
             _settle_file(tmp, MEDIA / name)
     return MEDIA
+
+
+def _has_text(path: Path, text: str) -> bool:
+    """Whether the file already holds this text. On Windows a file another runner is replacing at
+    this very moment can't be opened ("Permission denied"); wait a moment and look again."""
+    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, 0):
+        try:
+            return path.read_text(encoding="utf-8") == text
+        except FileNotFoundError:
+            return False
+        except PermissionError:
+            if not wait:
+                raise
+            time.sleep(wait)
 
 
 def _settle_file(tmp: Path, dest: Path):
