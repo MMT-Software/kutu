@@ -48,13 +48,15 @@ def test_staged_ffmpeg_is_swapped_in(bin_dir, fake_pair):
     assert not (b / "staged").exists() and not (b.parent / "dl-leftover").exists()
 
 
-def test_unfinished_staging_is_thrown_away(bin_dir):
-    """Kutu closed mid-download: no version file, so the new files must not be used."""
+def test_unfinished_staging_is_thrown_away(bin_dir, fake_pair):
+    """An interrupted download must leave the installed pair usable without an update error."""
     t, b = bin_dir
-    put(b / exe("ffmpeg"), "old")
+    for name in ("ffmpeg", "ffprobe"):
+        put(b / exe(name), "old")
     put(b / "staged" / exe("ffmpeg"), "half")
-    t.apply_staged()
-    assert (b / exe("ffmpeg")).read_text() == "old" and not (b / "staged").exists()
+    assert t.apply_staged()
+    assert not (b / "staged").exists()
+    assert Path(t.ffmpeg).read_text() == Path(t.ffprobe).read_text() == "old"
 
 
 @pytest.mark.parametrize("text, name, want", [
