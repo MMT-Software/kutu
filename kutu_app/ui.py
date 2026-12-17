@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (
 from . import engine
 from .engine import KutuError, Runner
 from .history import History
+from .helper_rows import HelperRows
+from .tools import ActivationDeferred, HELPERS
 from . import ISSUES_URL, REPO_URL, SUPPORT_URL, __version__
 from . import updater
 from .i18n import META, STRINGS, Tr, languages
@@ -179,6 +181,9 @@ class KutuWindow(QMainWindow):
         self.settings = QSettings(ini, QSettings.IniFormat) if ini else QSettings("Kutu", "Kutu")
         self.t = Tr(self.settings.value("lang", default_lang()))
         self.tools = Tools()
+        self._app_checking = self._manual_check = self._cached_release = False
+        self._checked_helpers = set()
+        self._app_result = ""
         self.history = History()
         self.outdir = self.settings.value("outdir", default_outdir())
         self._tasks: set[QThread] = set()
@@ -240,7 +245,8 @@ class KutuWindow(QMainWindow):
             self._startup_done(None)
         QTimer.singleShot(1200, self._greet_after_update)
         if check_updates:
-            QTimer.singleShot(4000, self.check_app_update)  # after startup's own work, never in its way
+            self._restore_notice()
+            QTimer.singleShot(0, self.check_app_update)
         if check_updates:  # Kutu can live in the tray for weeks; sites change faster than that
             self.upd_timer = QTimer(self)
             self.upd_timer.timeout.connect(self._periodic_update)
@@ -257,14 +263,13 @@ class KutuWindow(QMainWindow):
         self.starting = False
         if self._quitting:
             return
-        self.set_update_btn.setEnabled(True)
         if self.files:
             self._probe_later(self.files)
-        if self.stack.currentIndex() == PAGE_SETTINGS:
-            self._load_versions()
+        self._render_helpers()
         self._refresh_setup_rows()
         if self.tools.missing():
-            self.upd_text = ("helpers_missing", "")
+            broken = any(self._helper_state(k) == "broken" for k in HELPERS)
+            self.upd_text = ("hs_broken" if broken else "helpers_missing", "")
             self._render_upd()
             if self.stack.currentIndex() != PAGE_CONVERT:
                 self.go(PAGE_SETUP)
@@ -368,7 +373,7 @@ class KutuWindow(QMainWindow):
         self.update_btn = QPushButton()
         self.update_btn.setObjectName("link")
         self.update_btn.setCursor(Qt.PointingHandCursor)
-        self.update_btn.clicked.connect(lambda: self.check_updates(force_full=True))
+        self.update_btn.clicked.connect(self._check_all)
         # left | centre | right, with the centre in the true middle whatever the sides' widths
         left, right = QHBoxLayout(), QHBoxLayout()
         left.setSpacing(6)
@@ -1028,16 +1033,19 @@ class KutuWindow(QMainWindow):
 
         lay, self.set_helpers_head = section()
         row = QHBoxLayout()
-        self.set_versions = muted()
-        self.set_versions.setWordWrap(True)  # wraps on a narrow window instead of pushing the page wider
-        self.set_versions.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lay.removeWidget(self.set_helpers_head)
+        row.addWidget(self.set_helpers_head, 1)
         self.set_update_btn = QPushButton()
         self.set_update_btn.setObjectName("secondary")
         self.set_update_btn.setCursor(Qt.PointingHandCursor)
-        self.set_update_btn.clicked.connect(lambda: self.check_updates(force_full=True))
-        row.addWidget(self.set_versions, 1)
+        self.set_update_btn.clicked.connect(self._check_all)
         row.addWidget(self.set_update_btn)
         lay.addLayout(row)
+        self.helper_rows = HelperRows(self._helper_action)
+        lay.addWidget(self.helper_rows)
+        self.app_result = muted()
+        self.app_result.setWordWrap(True)
+        lay.addWidget(self.app_result)
 
         lay, self.set_about_head = section()
         self.about_line = QLabel()
@@ -1060,6 +1068,9 @@ class KutuWindow(QMainWindow):
             row.addWidget(b)
             self.about_btns.append(b)
         lay.addLayout(row)
+        self.report_hint = muted()
+        self.report_hint.setWordWrap(True)
+        lay.addWidget(self.report_hint)
         self.about_responsible = muted()
         self.about_responsible.setWordWrap(True)
         lay.addWidget(self.about_responsible)
@@ -1083,10 +1094,33 @@ class KutuWindow(QMainWindow):
         """GitHub's issue form, with what a bug report always needs already filled in."""
         import platform
         from urllib.parse import urlencode
+        en = Tr("en")
+        details = []
+        for key, name in HELPERS.items():
+            helper = self.tools.helpers[key]
+            state = self._helper_state(key)
+            label = en("setup_missing" if state == "missing" else "hs_" + state)
+            version = short_version(helper.version) or "?"
+            details.append(f"{name} {version} · {label}")
+            if key == "ffmpeg":
+                if helper.missing_member:
+                    details.append(f"Missing: {helper.missing_member}")
+                elif self.tools.ffprobe and helper.version:
+                    details.append(f"FFprobe {version}")
+                else:
+                    details.append("FFprobe unverified")
+        gpu = engine.gpu_vendor(self.gpu_key) if self.gpu_key else ("CPU" if self.gpu_checked else "?")
+        if self.gpu_key:
+            gpu += f" ({self.gpu_key})"
+        enabled = self.settings.value("use_gpu", True, type=bool)
+        diagnostics = "\n".join(details)
         body = (f"**What happened?**\n\n\n**What did you expect?**\n\n\n"
                 f"**The link or file type (if it's about one):**\n\n\n"
-                f"---\nKutu {__version__} · {platform.system()} {platform.release()} ({platform.version()})\n"
-                f"Tip: Settings → About → Logs folder has errors.txt; drag it in here if it exists.")
+                f"---\nKutu {__version__} · {platform.system()} {platform.release()} ({platform.version()}) "
+                f"· {platform.machine()} · {self.t.lang}\n\n```text\n{diagnostics}\n"
+                f"Encoder: {gpu} · GPU setting: {'on' if enabled else 'off'}\n```\n"
+                "Find errors.txt in Settings → About → Logs folder. "
+                "Review any logs for private information before attaching them.")
         QDesktopServices.openUrl(QUrl(ISSUES_URL + "?" + urlencode({"body": body})))
 
     def open_licenses(self):
@@ -1131,6 +1165,8 @@ class KutuWindow(QMainWindow):
         self.tray_note.setText(t("set_tray_note"))
         self.set_helpers_head.setText(t("set_helpers_title"))
         self.set_update_btn.setText(t("check_updates"))
+        self.report_hint.setText(t("hs_report"))
+        self._render_helpers()
         self.set_about_head.setText(t("about_title"))
         self.about_line.setText(t("about_line", v=__version__))
         for b in self.about_btns:
@@ -1160,24 +1196,77 @@ class KutuWindow(QMainWindow):
         use = self.settings.value("use_gpu", True, type=bool)
         engine.set_video_encoder(self.gpu_key if (use and self.gpu_key) else None)
 
-    def _load_versions(self):
-        tl = self.tools
+    def _helper_state(self, key):
+        if self.starting:
+            return "checking"
+        state = self.tools.helpers[key].status(self.tools.health(key))
+        if key == "ffmpeg" and self.tools.deferred and not self.tools.helpers[key].activity:
+            return "deferred"
+        return state
+
+    def _maintenance_busy(self):
+        return (self.starting or self.bg_updating or not self.setup_bar.isHidden()
+                or self.upd_state in ("installing", "downloading", "waiting")
+                or bool(self.job or self.queue))
+
+    def _render_helpers(self):
+        enabled = not self._maintenance_busy()
+        for key, row in self.helper_rows.rows.items():
+            row.display(self.t, key, self.tools.helpers[key], self._helper_state(key),
+                        enabled, Tools.can_install())
+        self.helper_rows.align()
+        self.set_update_btn.setEnabled(enabled and not self._app_checking)
+        self.setup_btn.setEnabled(enabled)
+        self.gear_btn.setEnabled(self.setup_bar.isHidden())
+        self.app_result.setText(self.t(self._app_result) if self._app_result else "")
+        self.app_result.setVisible(bool(self._app_result))
+        self._render_update_bar()
+
+    def _helper_action(self, key):
+        if self._maintenance_busy():
+            return
+        state = self._helper_state(key)
+        if state == "failed":
+            self.check_updates(force_full=True, only=key)
+            return
+        if state not in ("broken", "missing", "unknown"):
+            return
+        if state != "unknown" and not Tools.can_install():
+            return
+        helper = self.tools.helpers[key]
+        helper.activity = "checking" if state == "unknown" else "updating"
+        self.updating = self.bg_updating = True
+        self.upd_text = ("upd_checking", "")
+        self._set_busy(False)
+        self._render_upd()
 
         def work():
-            out = []
-            for name, path, args in (("yt-dlp", tl.ytdlp, ["--version"]), ("FFmpeg", tl.ffmpeg, ["-version"]),
-                                     ("Deno", tl.deno, ["--version"])):
-                if not path:
-                    continue
-                try:
-                    txt = subprocess.run([path, *args], capture_output=True, text=True, timeout=15,
-                                         creationflags=engine.NO_WINDOW).stdout
-                    ver = short_version(txt)
-                    out.append(f"{name} {ver}" if ver else name)
-                except Exception:
-                    out.append(name)
-            return "   ·   ".join(out)
-        self._spawn(work, self.set_versions.setText)
+            if state == "unknown":
+                self.tools.recheck(key)
+            else:
+                self.tools.install([key], lambda name, pct: None)
+
+        def finish(error=None):
+            helper.activity = ""
+            if isinstance(error, ActivationDeferred):
+                error = None
+            helper.failed = error is not None
+            if key == "ffmpeg" and not error:
+                self.gpu_checked = False
+            self._after_update()
+            self.upd_text = ("upd_failed", HELPERS[key]) if error else ("helpers_ok", "")
+            self._render_upd()
+
+        self._spawn(work, lambda _: finish(), finish)
+
+    def _check_all(self):
+        if self._maintenance_busy():
+            return
+        self._manual_check = True
+        self._app_result = ""
+        if not self._app_checking:
+            self.check_app_update()
+        self.check_updates(force_full=True)
 
     # ================================================================== text
     def retranslate(self):
@@ -1362,7 +1451,6 @@ class KutuWindow(QMainWindow):
         self.stack.setCurrentIndex(page)
         self.home_paste.setEnabled(page == PAGE_HOME)
         self.back_btn.setVisible(page in (PAGE_DOWNLOAD, PAGE_CONVERT, PAGE_SETTINGS, PAGE_SETUP))
-        self.gear_btn.setVisible(page != PAGE_SETUP)
         self.tagline.setVisible(page in (PAGE_HOME, PAGE_SETUP))
         self._render_update_bar()
         self._update_activity()
@@ -1393,11 +1481,10 @@ class KutuWindow(QMainWindow):
         QTimer.singleShot(0, lambda: self.drop.setFocus(Qt.TabFocusReason))  # Enter opens the file picker
 
     def open_settings(self):
-        if self.stack.currentIndex() == PAGE_SETUP:
+        if not self.setup_bar.isHidden():
             return
         self._prev_page = self.stack.currentIndex()
-        if not self.starting:
-            self._load_versions()
+        self._render_helpers()
         self.go(PAGE_SETTINGS)
 
     # ================================================================== clipboard
@@ -2944,6 +3031,7 @@ class KutuWindow(QMainWindow):
         self.clear_btn.setEnabled(not (busy or self.queue))
         for w in (self.update_btn, self.set_update_btn):  # a check already running can't be started again
             w.setEnabled(not (busy or self.bg_updating))
+        self._render_helpers()
 
     def cancel_job(self):
         if self.job:
@@ -3206,17 +3294,22 @@ class KutuWindow(QMainWindow):
         if not Tools.can_install():
             self.setup_status.setText(t("setup_manual"))
         elif self.setup_bar.isHidden() and not self.setup_status.property("error"):
-            self.setup_status.setText("")
+            self.setup_status.setText(t("helper_deferred") if self.tools.deferred else "")
 
     def _render_setup_state(self, key: str, found: bool):
         """Each helper says where it is: Not installed (grey, not an error), Downloading… 42%,
         Downloaded ✓ (or Found ✓ if it was there)."""
         live = getattr(self, "_setup_live", {}).get(key)
         state = self.setup_rows[key][1]
-        if live == "done":
+        status = self._helper_state(key)
+        if status in ("deferred", "unknown"):
+            text, phase = self.t("hs_" + status), ""
+        elif live == "done" and found:
             text, phase = self.t("setup_row_done"), "ok"
-        elif live is not None:
+        elif live is not None and live != "done":
             text, phase = self.t("setup_row_now", p=int(live)), "now"
+        elif status == "broken":
+            text, phase = self.t("hs_broken"), ""
         elif found:
             text, phase = self.t("setup_found"), "ok"
         else:
@@ -3227,9 +3320,12 @@ class KutuWindow(QMainWindow):
         repolish(state)
 
     def _setup_needed(self) -> list[str]:
-        return self.tools.missing() + self.tools.missing_optional()
+        need = self.tools.missing() + self.tools.missing_optional()
+        return [key for key in need if key != "ffmpeg" or not self.tools.deferred]
 
     def run_setup(self):
+        if self._maintenance_busy():
+            return
         need = self._setup_needed()
         if not need:
             self.go(PAGE_HOME)
@@ -3238,6 +3334,7 @@ class KutuWindow(QMainWindow):
         self.back_btn.setEnabled(False)
         self.setup_btn.setEnabled(False)
         self.setup_bar.show()
+        self._render_helpers()
         self.setup_status.setProperty("error", False)
         repolish(self.setup_status)
         self._spawn(lambda: self.tools.install(need, lambda n, p: self.setup_prog.emit(n, p)),
@@ -3246,7 +3343,8 @@ class KutuWindow(QMainWindow):
     def _on_setup_prog(self, name: str, pct):
         self._setup_live = getattr(self, "_setup_live", {})
         self._setup_live[name] = "done" if pct == "done" else (pct or 0)
-        self._render_setup_state(name, False)
+        self.tools.helpers[name].activity = "" if pct == "done" else "updating"
+        self._render_setup_state(name, pct == "done")
         if pct == "done":
             return
         self.setup_status.setText(self.t("setup_downloading", name={"ffmpeg": "FFmpeg", "deno": "Deno"}.get(name, name)))
@@ -3262,7 +3360,7 @@ class KutuWindow(QMainWindow):
         self.upd_text = ("helpers_ok", "")
         self._render_upd()
         self.setup_bar.hide()
-        self.setup_btn.setEnabled(True)
+        self._render_helpers()
         self.setup_status.setText("")
         self._refresh_setup_rows()
         if not self.tools.missing():
@@ -3272,14 +3370,21 @@ class KutuWindow(QMainWindow):
             self.go(PAGE_HOME)
 
     def _setup_failed(self, e: BaseException):
+        for helper in self.tools.helpers.values():
+            helper.activity = ""
         self.back_btn.setEnabled(True)
         self._setup_live = {k: v for k, v in getattr(self, "_setup_live", {}).items() if v == "done"}
         self.tools.refresh()
         self.setup_bar.hide()
-        self.setup_btn.setEnabled(True)
+        self._render_upd()
         self._refresh_setup_rows()
         self.setup_btn.setText(self.t("setup_retry"))
         from .tools import ChecksumError
+        if isinstance(e, ActivationDeferred):
+            self.setup_status.setProperty("error", False)
+            repolish(self.setup_status)
+            self.setup_status.setText(self.t("helper_deferred"))
+            return
         if isinstance(e, ChecksumError):
             msg = self.t("setup_checksum")
         elif is_offline(e):  # "<urlopen error [Errno 11001] getaddrinfo failed>" means nothing to most people
@@ -3346,31 +3451,75 @@ class KutuWindow(QMainWindow):
         self.upd_wrap = wrap
         return wrap
 
+    def _restore_notice(self):
+        value = self.settings.value("available_version", "", type=str)
+        parsed = updater.parse_version(value) if len(value) <= 32 else None
+        if parsed and parsed > updater.parse_version(__version__):
+            version = ".".join(map(str, parsed))
+            self._cached_release = True
+            self.release = updater.Release(version, REPO_URL + "/releases/tag/v" + version)
+            self.upd_state = "available"
+            self._render_update_bar()
+        else:
+            self.settings.remove("available_version")
+
     def check_app_update(self):
-        self.last_app_check = time.time()
-        if self.upd_state in ("downloading", "installing"):
+        if self._app_checking or self.upd_state in ("downloading", "installing", "waiting"):
             return
-        self._spawn(updater.latest_release, self._on_release)
+        self.last_app_check = time.time()
+        self._app_checking = True
+        self._app_result = ""
+        self._render_helpers()
+        self._spawn(updater.check_release, self._release_checked,
+                    lambda _: self._release_checked((False, None)))
+
+    def _release_checked(self, result):
+        ok, rel = result
+        self._app_checking = False
+        self._app_result = ""
+        if self._manual_check:
+            if not ok:
+                self._app_result = "hs_app_failed"
+            elif not rel:
+                self._app_result = "hs_app_current"
+        self._manual_check = False
+        if ok:
+            self._on_release(rel)
+        # A failed refresh changes neither a cached notice nor a release
+        # already confirmed by GitHub in this session.
+        self._render_helpers()
 
     def _on_release(self, rel):
-        if rel is None:
-            return
-        if self.release is None or self.release.version != rel.version:
-            self.release = rel
-            if self.upd_state not in ("waiting",):
-                self.upd_state = "available"
+        self._cached_release = False
+        self.release = rel
+        if rel:
+            self.settings.setValue("available_version", rel.version)
+            self.upd_state = "available"
+        else:
+            self.settings.remove("available_version")
+            self.upd_state = ""
         self._render_update_bar()
 
     @safe
     def _render_update_bar(self):
         t, rel, st = self.t, self.release, self.upd_state
-        self.upd_wrap.setVisible(bool(rel) and self.stack.currentIndex() != PAGE_SETUP)
+        self.upd_wrap.setVisible(bool(rel))
         if not rel:
             return
         self.upd_notes.setText(t("upd_notes"))
         self.upd_notes.setVisible(st in ("available", "waiting", "failed"))
         self.upd_go.setVisible(st in ("available", "failed", "waiting"))
-        self.upd_go.setEnabled(st != "waiting")
+        self.upd_go.setEnabled(st != "waiting" and not self._app_checking and not self.starting
+                               and not self.bg_updating and self.setup_bar.isHidden())
+        busy = self.bg_updating or not self.setup_bar.isHidden()
+        reason = t("upd_helpers_busy") if busy else ""
+        self.upd_go.setToolTip(reason)
+        self.upd_go.setAccessibleDescription(reason)
+        self.upd_label.setToolTip(reason)
+        if self._cached_release:
+            self.upd_label.setText(t("upd_app_available", v=rel.version))
+            self.upd_go.setText(t("hs_checking") if self._app_checking else t("setup_retry"))
+            return
         if st == "waiting":
             self.upd_label.setText(t("upd_app_waiting", v=rel.version))
             self.upd_go.setText(t("upd_app_go"))
@@ -3389,6 +3538,12 @@ class KutuWindow(QMainWindow):
         return bool(self.release and self.release.can_install and updater.installed_copy())
 
     def update_app(self):
+        if (self._app_checking or self.starting or self.bg_updating or not self.setup_bar.isHidden()
+                or self.upd_state in ("downloading", "installing", "waiting")):
+            return
+        if self._cached_release:
+            self.check_app_update()
+            return
         rel = self.release
         if not rel:
             return
@@ -3400,7 +3555,7 @@ class KutuWindow(QMainWindow):
             self._render_update_bar()
             return
         self.upd_state, self._upd_pct = "downloading", 0
-        self._render_update_bar()
+        self._render_helpers()
 
         def work():
             path = updater.download_installer(rel, lambda p: self.upd_progress.emit(p or 0))
@@ -3415,7 +3570,7 @@ class KutuWindow(QMainWindow):
     def _on_update_failed(self, e):
         log_error("app update", (type(e), e, e.__traceback__))
         self.upd_state = "failed"
-        self._render_update_bar()
+        self._render_helpers()
 
     def _on_installer_ready(self, path):
         if self.job or self.queue:  # someone started something during the download: wait for it
@@ -3465,13 +3620,14 @@ class KutuWindow(QMainWindow):
         elif before:
             self.settings.remove("updated_from")
 
-    def check_updates(self, force_full: bool = False):
-        if self.starting or self.updating or self.bg_updating or self.job:
+    def check_updates(self, force_full: bool = False, *, only=None):
+        if self._maintenance_busy() or self.updating:
             return
         self.last_check = time.time()
         last = self.settings.value("last_full_update", 0, type=float)
         full = force_full or time.time() - last > FULL_UPDATE_EVERY
-        install_deno = Tools.can_install() and bool(self.tools.missing_optional())
+        install_deno = only is None and Tools.can_install() and bool(self.tools.missing_optional())
+        self._checked_helpers = set()
         self.updating = self.bg_updating = True
         self._set_busy(bool(self.job))
         self.upd_text = ("upd_checking", "")
@@ -3486,13 +3642,33 @@ class KutuWindow(QMainWindow):
                 except Exception:
                     failures.append("Deno")
             # FFmpeg activation is startup-only. Never switch binaries under a running preview.
-            failed = self.tools.update(full, lambda k, d: self.upd_msg.emit(k, d),
-                                       lambda: self.upd_msg.emit("_ready", ""))
-            return full, failures + (failed or [])
+            options = {"only": only} if only else {}
+            failed = self.tools.update(full, self.upd_msg.emit,
+                                       lambda: self.upd_msg.emit("_ready", ""), **options)
+            return full and not only, failures + (failed or [])
 
         self._spawn(work, self._upd_done, self._upd_failed)
 
     def _on_upd_msg(self, key: str, detail: str):
+        # Native self-updaters report the outcome only after the command exits.
+        # Show Updating only when we know a download or installation has begun.
+        activities = {"upd_ytdlp": ("yt-dlp", "checking"), "_deno": ("deno", "checking"),
+                      "setup_downloading": ("deno", "updating"), "_ffcheck": ("ffmpeg", "checking"),
+                      "upd_ffmpeg": ("ffmpeg", "updating")}
+        if key in activities or key == "_ready" or key.endswith(("_done", "_staged")):
+            for helper in self.tools.helpers.values():
+                helper.activity = ""
+            if key in activities:
+                name, activity = activities[key]
+                self._checked_helpers.add(name)
+                self.tools.helpers[name].activity = activity
+            if key == "upd_ffmpeg_staged":
+                self.tools.helpers["ffmpeg"].staged = detail
+            self._render_helpers()
+        if key in ("_deno", "_ffcheck"):
+            self.upd_text = ("upd_checking", "")
+            self._render_upd()
+            return
         if key == "_ready":  # yt-dlp is done: let downloads go while FFmpeg (if any) keeps downloading
             self.updating = False
             self.tools.refresh()
@@ -3502,8 +3678,19 @@ class KutuWindow(QMainWindow):
         self._render_upd()
 
     def _render_upd(self):
+        self._render_helpers()
         key, d = self.upd_text
-        if key == "helpers_ok" and self.tools.missing():
+        if self.tools.deferred and key in ("helpers_ok", "helpers_missing", "hs_broken"):
+            key = "helper_deferred"
+        if key == "helpers_ok":
+            failed = [HELPERS[k] for k, h in self.tools.helpers.items() if h.failed]
+            if failed:
+                key, d = "upd_failed", ", ".join(failed)
+            elif self.tools.helpers["ffmpeg"].staged and not self.tools.missing():
+                key, d = "upd_ffmpeg_staged", self.tools.helpers["ffmpeg"].staged
+        if key == "helpers_ok" and any(self._helper_state(k) == "broken" for k in HELPERS):
+            key = "hs_broken"
+        if key == "helpers_ok" and (self.tools.missing() or self.tools.missing_optional()):
             key = "helpers_missing"  # nothing is up to date before anything is installed
         if key == "setup_downloading":
             text = self.t(key, name=d)
@@ -3513,8 +3700,6 @@ class KutuWindow(QMainWindow):
             names = {"ffmpeg": "FFmpeg", "deno": "Deno", "yt-dlp": "yt-dlp"}
             pending = ", ".join(names[n] for n in sorted(self.tools.unconfirmed))
             key, text = "helper_unconfirmed", self.t("helper_unconfirmed", names=pending)
-        elif key == "helpers_ok" and self.tools.deferred:
-            key, text = "helper_deferred", self.t("helper_deferred")
         if key == "upd_failed" and d:
             text = self.t("helper_issue", names=d)
         dot = {"helpers_ok": "#5FD49A", "upd_failed": "#FF6B6B", "helpers_missing": "#FF6B6B"}.get(key, "#FFB24A")
@@ -3522,6 +3707,9 @@ class KutuWindow(QMainWindow):
 
     def _upd_done(self, result):
         full, failures = result
+        for name, helper in self.tools.helpers.items():
+            if name in self._checked_helpers or HELPERS[name] in failures:
+                helper.failed = HELPERS[name] in failures
         if failures:
             self._after_update()
             self.upd_text = ("upd_failed", ", ".join(failures))
@@ -3530,7 +3718,8 @@ class KutuWindow(QMainWindow):
         if full and not self.tools.deferred and not self.tools.unconfirmed:
             self.settings.setValue("last_full_update", time.time())
         self._after_update()
-        if self.upd_text[0] in ("upd_checking", "upd_ytdlp", "setup_downloading"):
+        if self.upd_text[0] in ("upd_checking", "upd_ytdlp", "setup_downloading") or any(
+                h.failed or h.staged for h in self.tools.helpers.values()):
             self.upd_text = ("helpers_ok", "")
         self._render_upd()
 
@@ -3540,9 +3729,11 @@ class KutuWindow(QMainWindow):
         self._render_upd()
 
     def _after_update(self):
+        for helper in self.tools.helpers.values():
+            helper.activity = ""
         self.updating = self.bg_updating = False
-        self._set_busy(bool(self.job))
         self.tools.refresh()
+        self._set_busy(bool(self.job))
         self._refresh_setup_rows()
         if not self.gpu_checked:
             self._detect_gpu()
@@ -3693,7 +3884,8 @@ class KutuWindow(QMainWindow):
         return {PAGE_HOME: self.home_focus, PAGE_DOWNLOAD: self.url, PAGE_CONVERT: self.drop}.get(page)
 
     def _settings_controls(self) -> list:
-        return [c for c in (self.set_change, self.gpu_toggle, self.tray_toggle, self.set_update_btn, *self.about_btns,
+        return [c for c in (self.set_change, self.gpu_toggle, self.tray_toggle, self.set_update_btn,
+                            *(r.action for r in self.helper_rows.rows.values() if not r.action.isHidden()), *self.about_btns,
                             self.about_licenses)
                 if c.isEnabled()]
 

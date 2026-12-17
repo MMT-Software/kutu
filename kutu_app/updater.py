@@ -48,17 +48,24 @@ class Release:
 
 def latest_release(fetch: Callable[[str], tuple[int, str]] = http_text) -> Optional[Release]:
     """The newest published release if it's newer than this Kutu, else None. Never raises."""
+    return check_release(fetch)[1]
+
+
+def check_release(fetch=http_text) -> tuple[bool, Optional[Release]]:
+    """Only a successful response with a valid version can clear a remembered notice."""
     try:
         code, text = fetch(RELEASES_API)
         if code != 200:
-            return None
+            return False, None
         data = json.loads(text)
         if data.get("draft") or data.get("prerelease"):
-            return None
+            return False, None
         ver = parse_version(data.get("tag_name", ""))
         mine = parse_version(__version__)
-        if not ver or not mine or ver <= mine:
-            return None
+        if ver and mine and ver <= mine:
+            return True, None
+        if not ver or not mine:
+            return False, None
         rel = Release(version=".".join(map(str, ver)), page=data.get("html_url") or "")
         assets = {a.get("name", ""): a.get("browser_download_url", "") for a in data.get("assets", [])
                   if (a.get("browser_download_url") or "").startswith("https://github.com/")}
@@ -69,9 +76,9 @@ def latest_release(fetch: Callable[[str], tuple[int, str]] = http_text) -> Optio
             if name in assets:
                 rel.checksum_url = assets[name]
                 break
-        return rel
+        return True, rel
     except Exception:
-        return None
+        return False, None
 
 
 def installed_copy() -> bool:

@@ -88,3 +88,10 @@ def test_missing_text_falls_back_to_english(monkeypatch):
 
 def test_language_names():
     assert META["tr"]["name"] == "Türkçe"
+
+
+def test_straight_apostrophes():
+    curly = {lang: [key for key, value in texts.items()
+                    if any(re.search(r"[\u2018\u2019]", line) for line in forms(value))]
+             for lang, texts in STRINGS.items()}
+    assert not any(curly.values()), f"Use straight apostrophes in translations: {curly}"

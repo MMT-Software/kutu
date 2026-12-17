@@ -337,7 +337,8 @@ def test_every_page_fits_the_narrowest_window(window, pump):
     window gets clipped (there's no sideways scrolling), so at Kutu's smallest width nothing may be wider,
     in any language, even with long helper versions and a deep download folder."""
     w = window
-    w.set_versions.setText("yt-dlp 2026.11.23   ·   FFmpeg 9.1   ·   Deno 2.5.6")
+    for key, v in zip(w.tools.helpers, ("2026.11.23", "9.1", "2.5.6")):
+        w.tools.helpers[key].version = v
     w.set_path.setText(r"C:\Users\Someone With A Long Name\OneDrive - Company Name Ltd\Belgeler\Videolar\Kutu indirmeleri")
     w.resize(100, 600)  # Windows won't go below the window's own minimum
     settle(w, pump)

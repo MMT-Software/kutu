@@ -53,6 +53,7 @@ class FFmpegStore:
         self.names = names
         self.probe = probe
         self.deferred = False
+        self.selected_version = ""
 
     def active(self) -> Path:
         try:
@@ -82,13 +83,15 @@ class FFmpegStore:
             raise ValueError("FFmpeg and FFprobe did not report the expected version")
         _write(self.stage / "ready.json", {"version": actual, "files": self._files(self.stage)})
 
-    def _valid(self, folder: Path) -> bool:
+    def _verified_version(self, folder: Path) -> str:
         manifest = _read(folder / "ready.json")
         try:
-            return bool(manifest.get("version") and manifest.get("files") == self._files(folder)
-                        and self.probe(folder) == manifest["version"])
+            version = manifest.get("version")
+            if version and manifest.get("files") == self._files(folder) and self.probe(folder) == version:
+                return version
         except FileNotFoundError:
-            return False
+            pass
+        return ""
 
     def _builds(self):
         return sorted((p for p in self.root.glob("build-*")
@@ -100,10 +103,13 @@ class FFmpegStore:
         A crash after the directory move but before the pointer write leaves a
         complete unreferenced build. Its sequence number makes it retryable.
         """
+        staged_version = ""
         current = self.active()
         builds = self._builds()
         ok = True
         verified = None
+        self.selected_version = ""
+        self.deferred = False
         if self.stage.is_dir():
             try:
                 marker = self.stage / "ffmpeg.version"
@@ -114,7 +120,7 @@ class FFmpegStore:
                 if not (self.stage / "ready.json").exists():
                     # Interrupted before verification completed. Nothing was activated.
                     shutil.rmtree(self.stage, ignore_errors=True)
-                elif self._valid(self.stage):
+                elif staged_version := self._verified_version(self.stage):
                     self.root.mkdir(exist_ok=True)
                     seq = max(time.time_ns(), int(builds[0].name[6:]) + 1 if builds else 0)
                     dest = self.root / f"build-{seq}"
@@ -133,7 +139,10 @@ class FFmpegStore:
 
         for candidate in builds:
             try:
-                if candidate != verified and not self._valid(candidate):
+                # The staged directory changed names. Reuse its verified result only
+                # for that candidate, never for an older build selected after a lock.
+                version = staged_version if candidate == verified else self._verified_version(candidate)
+                if not version:
                     continue
             except OSError:
                 if candidate == current:
@@ -158,5 +167,7 @@ class FFmpegStore:
                         (self.legacy / name).unlink(missing_ok=True)
                     except OSError:
                         pass
+            self.selected_version = version
             return candidate, ok
-        return (self.legacy if self.probe(self.legacy) else None), ok
+        self.selected_version = self.probe(self.legacy)
+        return (self.legacy if self.selected_version else None), ok

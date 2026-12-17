@@ -201,6 +201,7 @@ def test_install_reports_each_helper_as_done(monkeypatch, tmp_path, fake_pair):
     t.install(["ffmpeg"], lambda n, p: seen.append((n, p)))
     assert seen[0] == ("ffmpeg", 0) and seen[-1] == ("ffmpeg", "done")
     assert t.store.version(t.store.active()) == "9.1"
+    assert t.helpers["ffmpeg"].version == "9.1"
 
 
 def test_verify_tries_checksum_sources_in_order(monkeypatch, tmp_path):
@@ -442,6 +443,7 @@ def test_busy_stage_retries_or_waits_quietly(bin_dir, fake_pair, monkeypatch, lo
     monkeypatch.setattr(T, "_run", lambda *args, **kw: (0, "2026.12.01"))
     t.startup()
     assert len(attempts) == min(locked_attempts + 1, 4)
+    assert t.helpers["ffmpeg"].version == ("8.0" if t.deferred else "9.1")
     assert t.deferred == (locked_attempts > 3)
     assert t.store.stage.exists() == t.deferred
     assert Path(t.ffmpeg).read_text() == ("8.0" if t.deferred else "9.1")
@@ -471,3 +473,79 @@ def test_probe_uncertainty_is_local(bin_dir, fake_pair, monkeypatch, outcome):
     assert attempts == ([15] if outcome == "exception" else [15, 30])
     assert t.unconfirmed == (set() if outcome == "slow" else {"yt-dlp"})
     assert not t.bad and not t.missing() and not t.missing_optional()
+
+
+def test_missing_pair_vs_half_installed(bin_dir, fake_pair, monkeypatch):
+    t, b = bin_dir
+    monkeypatch.setattr(T.Tools, "can_install", staticmethod(lambda: True))
+    t.apply_staged()
+    assert t.health("ffmpeg") == "missing"
+    put(b / exe("ffmpeg"), "9.1")
+    t.apply_staged()
+    assert t.health("ffmpeg") == "broken"
+    assert t.helpers["ffmpeg"].missing_member == "FFprobe"
+    put(b / exe("ffprobe"), "9.1")
+    t.apply_staged()
+    assert t.health("ffmpeg") == "ready"
+    assert t.helpers["ffmpeg"].version == "9.1"
+    assert not t.helpers["ffmpeg"].missing_member
+
+
+def test_retry_only_one_tool(bin_dir, monkeypatch):
+    t, b = bin_dir
+    t.ytdlp, t.deno, t.ffmpeg = (str(b / exe(n)) for n in ("yt-dlp", "deno", "ffmpeg"))
+    seen = []
+    monkeypatch.setattr(T, "_run", lambda cmd, timeout: seen.append(Path(cmd[0]).stem) or (0, ""))
+    monkeypatch.setattr(t, "_update_ffmpeg", lambda msg: seen.append("ffmpeg"))
+    monkeypatch.setattr(T, "IS_WIN", True)
+    t.update(True, lambda *args: None, only="deno")
+    assert seen == ["deno"]
+
+
+def test_activation_reports_selected_version_immediately(bin_dir, fake_pair):
+    t, _ = bin_dir
+    for version in ("7.1", "8.0"):
+        stage(t, version)
+        assert t.apply_staged()
+        assert t.helpers["ffmpeg"].version == version
+
+
+def test_locked_first_install_keeps_download(bin_dir, fake_pair, monkeypatch):
+    t, _ = bin_dir
+    downloads = []
+
+    def prepare(*args):
+        downloads.append(True)
+        stage(t, "9.1")
+
+    def locked(*args):
+        raise PermissionError
+
+    monkeypatch.setattr(t, "_stage_ffmpeg", prepare)
+    with monkeypatch.context() as m:
+        m.setattr(Path, "rename", locked)
+        for _ in range(2):
+            with pytest.raises(T.ActivationDeferred):
+                t.install(["ffmpeg"], lambda *_: None)
+        assert t.deferred and t.store.stage.exists() and len(downloads) == 1
+    restarted = T.Tools()
+    assert restarted.apply_staged()
+    assert restarted.helpers["ffmpeg"].version == "9.1"
+
+
+def test_slow_installed_helper_waits_for_recheck(bin_dir, monkeypatch):
+    t, _ = bin_dir
+    t.bad.add("yt-dlp")
+    t.helpers["yt-dlp"].failed = True
+    monkeypatch.setattr(T, "download", lambda url, path, *args: path.write_bytes(b"test"))
+    monkeypatch.setattr(T, "verify", lambda *args: None)
+
+    def slow(*args):
+        raise TimeoutError
+
+    monkeypatch.setattr(T, "_version", slow)
+    t.install(["yt-dlp"], lambda *args: None)
+    assert t.health("yt-dlp") == "unknown" and not t.helpers["yt-dlp"].failed
+    monkeypatch.setattr(T, "_version", lambda *args: "2026.12.12")
+    t.recheck("yt-dlp")
+    assert t.health("yt-dlp") == "ready"

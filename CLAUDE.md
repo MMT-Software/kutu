@@ -12,6 +12,10 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
 
 - Repo: github.com/MMT-Software/kutu (moved from MMT-ElectriX/kutu on Dec 6, 2026; GitHub redirects the old name)
 - Website: mmt-software.github.io/kutu (English) and /kutu/tr/ (Turkish), served from `docs/`
+- 2.2.0 is in review. Settings shows each helper's version, status and repair options.
+  Check for updates checks Kutu and the helpers. A remembered version needs a fresh GitHub check
+  before installation. A later network failure keeps the release confirmed during this session.
+  Report a problem opens an editable GitHub draft with system, helper and encoder details.
 - Latest release: 2.1.0 (Dec 17, 2026: a reliability release, made by ChatGPT from its own code review and checked by
   Claude over three rounds: helpers checked at every start, FFmpeg in its own version folders, honest update
   failures, dubs on videos with built-in audio, history times by event, many smaller fixes). 2.0.3 (Dec 15, 2026: the size shown is the size you get (preview and download pick the same stream, YouTube's Premium stream included), one forward-only progress bar, clipboard only suggests media links and respects dismissals, section links toggle with status lines, confetti, wrapping warning toasts). 2.0.2 (Dec 15: the mouse wheel no longer changes closed menus, a single video with
@@ -58,6 +62,10 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
 - `Tools.startup()` also asks each helper for its version. A helper is broken (send to setup), fine, or
   unconfirmed (too slow or the check itself failed: keep using it). Never mark a helper broken because
   a check couldn't run. Each helper updates on its own; one failing never blocks another.
+- Keep the three Settings rows in `helper_rows.py` equal in height. Hide descriptions first when
+  space runs out. Keep the full explanation in the tooltip. Use straight apostrophes in translations.
+- A deferred FFmpeg activation retries on restart. Keep the verified download in place.
+  The displayed version belongs to the selected pair, even if its directory just moved.
 - Network calls go through `tools.urlopen` (retries, truststore certificates with certifi fallback).
 - Child processes: `winenv.install()` cleans the DLL search path, PATH and QT_PLUGIN_PATH for every
   `Popen` and every `openUrl`. Without it, PyInstaller's settings leak into child processes and Edge
@@ -87,7 +95,7 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
   download, verify, update), `updater.py` (Kutu's own updates), `history.py`, `i18n.py`, `style.py`
   (stylesheet; Inter with the cv08 serifed capital I), `widgets.py`, `winenv.py`
 - `assets/`: icons, Inter font, `lang/*.json`
-- `tests/`: pytest. `run_tests.bat` or `python -m pytest`. About 290 tests, run side by side (pytest-xdist, ~2 min on his PC); they also run on Linux in CI.
+- `tests/`: pytest. `run_tests.bat` or `python -m pytest`. Tests run side by side (pytest-xdist, ~2 min on his PC); they also run on Linux in CI.
   Test links on the local test server get yt-dlp's answer once, then a copy (`remember_test_info` in conftest).
 - `scripts/build.py`: the one build recipe (PyInstaller onedir + Inno Setup). `build_exe.bat` calls it.
 - `installer/`: Inno Setup script and the Responsible use pages

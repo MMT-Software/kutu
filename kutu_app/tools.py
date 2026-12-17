@@ -7,6 +7,7 @@ on PATH can't be updated or trusted to have the right encoders); elsewhere PATH 
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -152,12 +153,35 @@ def _pair_version(folder: Path) -> str:
     return version if version and version == _version(folder / _exe("ffprobe"), "ffprobe") else ""
 
 
+HELPERS = {"yt-dlp": "yt-dlp", "ffmpeg": "FFmpeg", "deno": "Deno"}
+
+
+@dataclass
+class Helper:
+    version: str = ""
+    activity: str = ""
+    failed: bool = False
+    staged: str = ""
+    missing_member: str = ""
+
+    def status(self, health):
+        if self.activity:
+            return self.activity
+        if health != "ready":
+            return health
+        if self.failed:
+            return "failed"
+        return "staged" if self.staged else "ready"
+
+
 class Tools:
     def __init__(self):
         self.bin = Path(os.environ.get("KUTU_BIN") or data_dir() / "bin")  # KUTU_BIN: tests reuse installed helpers
+        self.helpers = {name: Helper() for name in HELPERS}
         self.bad = set()
         self.unconfirmed = set()
         self.deferred = False
+        self._pair_present = False
         self.pair = None
         self.activation_failed = False
         self.bin.mkdir(parents=True, exist_ok=True)
@@ -188,6 +212,15 @@ class Tools:
         else:
             self.ffmpeg = self._find("ffmpeg")
             self.ffprobe = self._find("ffprobe")
+        # Keep filesystem checks out of paint, resize and language-change handlers.
+        pair = self.helpers["ffmpeg"]
+        pair.missing_member = ""
+        if not (self.ffmpeg and self.ffprobe):
+            ff, probe = ((folder / f).is_file() for f in self.store.names)
+            if ff != probe:
+                pair.missing_member = "FFprobe" if ff else "FFmpeg"
+            self._pair_present = ff or probe
+            pair.version = ""
         self.deno = None if "deno" in self.bad else self._find("deno")
         self.node = None if (self.deno or self.can_install()) else shutil.which("node")
 
@@ -209,10 +242,49 @@ class Tools:
                 except Exception:
                     self.unconfirmed.add(name)
                 else:
+                    self.helpers[name].version = version
                     if not version:
                         self.bad.add(name)
         self.refresh()
+        if self.ffmpeg and not self.can_install() and not self.pair:
+            try:
+                version = _version(self.ffmpeg, "ffmpeg")
+                if version and version == _version(self.ffprobe, "ffprobe"):
+                    self.helpers["ffmpeg"].version = version
+                else:
+                    self.unconfirmed.add("ffmpeg")
+            except Exception:
+                self.unconfirmed.add("ffmpeg")
         return self
+
+    def health(self, name):
+        if name in self.unconfirmed:
+            return "unknown"
+        if name == "ffmpeg":
+            if self.ffmpeg and self.ffprobe:
+                return "ready"
+            return "broken" if self._pair_present or self.ffmpeg or self.ffprobe else "missing"
+        if name in self.bad:
+            return "broken"
+        if name == "deno" and self.node and not self.deno:
+            return "fallback"
+        return "ready" if (self.deno if name == "deno" else self.ytdlp) else "missing"
+
+    def recheck(self, name):
+        """Probe only. A retry must never activate staged FFmpeg during a job."""
+        paths = {"yt-dlp": self.ytdlp, "deno": self.deno, "ffmpeg": self.ffmpeg}
+        try:
+            version = _version(paths[name], name)
+            if name == "ffmpeg" and version and _version(self.ffprobe, "ffprobe") != version:
+                version = ""
+        except Exception:
+            self.unconfirmed.add(name)
+            return
+        self.unconfirmed.discard(name)
+        self.helpers[name].version = version
+        if not version:
+            self.bad.add(name)
+            self.refresh()
 
     def missing(self) -> list[str]:
         """Required helpers that are missing, all at once (never one round-trip at a time)."""
@@ -245,8 +317,13 @@ class Tools:
             url, members = SOURCES[name]
             on_progress(name, 0)
             if name == "ffmpeg":
+                if self.deferred:
+                    raise ActivationDeferred()
                 self._stage_ffmpeg(lambda p: on_progress(name, p), cancelled)
-                if self.apply_staged() is False or "ffmpeg" in self.bad:
+                activated = self.apply_staged()
+                if self.deferred:
+                    raise ActivationDeferred()
+                if activated is False or "ffmpeg" in self.bad:
                     raise OSError("FFmpeg")
                 self.activation_failed = False
             else:
@@ -258,10 +335,27 @@ class Tools:
                         os.replace(fname, self.bin / _exe(name))
                     else:
                         extract(fname, members, self.bin)
-                if not _version(self.bin / _exe(name), name):
+                try:
+                    self.helpers[name].version = _version(self.bin / _exe(name), name)
+                except TimeoutError:
+                    # The archive passed verification and the executable was replaced.
+                    # A slow version probe warrants a recheck, not another download.
+                    self.bad.discard(name)
+                    self.unconfirmed.add(name)
+                    self.helpers[name].version = ""
+                    self.helpers[name].failed = False
+                    on_progress(name, "done")
+                    continue
+                except Exception:
+                    self.bad.discard(name)
+                    self.unconfirmed.add(name)
+                    raise
+                if not self.helpers[name].version:
                     self.bad.add(name)
                     raise OSError(name)
                 self.bad.discard(name)
+            self.unconfirmed.discard(name)
+            self.helpers[name].failed = False
             on_progress(name, "done")  # downloaded, checked and in place
         self.refresh()
 
@@ -305,11 +399,14 @@ class Tools:
         store = self.store
         self.pair, ok = store.recover()
         self.deferred = store.deferred
+        self.helpers["ffmpeg"].version = store.selected_version
+        self.helpers["ffmpeg"].staged = ""
         if not self.pair and not self.can_install() and self.ffmpeg and self.ffprobe and not self.managed(self.ffmpeg):
             # System helpers on Linux are not managed by Kutu.
             return ok
         if self.pair:
             self.bad.discard("ffmpeg")
+            self.unconfirmed.discard("ffmpeg")
         else:
             self.bad.add("ffmpeg")
         self.refresh()
@@ -329,18 +426,22 @@ class Tools:
             raise OSError("Could not check FFmpeg version")
         store = self.store
         if latest not in (store.version(self.pair or store.active()), store.version(store.stage)):
+            self.helpers["ffmpeg"].staged = ""
             on_msg("upd_ffmpeg", latest)
             self._stage_ffmpeg(lambda p: None, version=latest)
             on_msg("upd_ffmpeg_staged", latest)
 
     # ------------------------------------------------------------------ updating
-    def update(self, full: bool, on_msg: Callable[[str, str], None], on_ready: Callable[[], None] = lambda: None):
+    def update(self, full: bool, on_msg: Callable[[str, str], None], on_ready: Callable[[], None] = lambda: None,
+               *, only: Optional[str] = None):
         """yt-dlp every check (sites break often), Deno when full=True (daily). Then on_ready(): downloads
         can start. A new FFmpeg (full=True) is fetched after that, into bin/staged, swapped in at the next
         start: it's 100 MB and nothing needs to wait for it. on_msg(key, detail)."""
-        failures = ["FFmpeg"] if self.activation_failed else []
-        self.activation_failed = False  # report an invalid stage once, let a later check download it again
-        if self.ytdlp:
+        failures = []
+        if self.activation_failed and only in (None, "ffmpeg"):
+            failures.append("FFmpeg")
+            self.activation_failed = False
+        if only in (None, "yt-dlp") and self.ytdlp:
             on_msg("upd_ytdlp", "")
             code, out = _run([self.ytdlp, "--ignore-config", "-U"], timeout=180)
             if code != 0:
@@ -348,19 +449,24 @@ class Tools:
             else:
                 self.unconfirmed.discard("yt-dlp")
                 if "Updated yt-dlp to" in out:
-                    on_msg("upd_ytdlp_done", short_version(out.split("Updated yt-dlp to", 1)[1].strip()))
-        if full and self.managed(self.deno):
+                    version = short_version(out.split("Updated yt-dlp to", 1)[1].strip())
+                    self.helpers["yt-dlp"].version = version
+                    on_msg("upd_ytdlp_done", version)
+        if only in (None, "deno") and full and self.managed(self.deno):
+            on_msg("_deno", "")
             code, out = _run([self.deno, "upgrade"], timeout=180)
             if code != 0:
                 failures.append("Deno")
             else:
                 self.unconfirmed.discard("deno")
                 if "Upgraded" in out:
+                    self.helpers["deno"].version = short_version(out.split("Upgraded", 1)[1])
                     on_msg("upd_deno_done", "")
         on_ready()
-        if (full and self.managed(self.ffmpeg) and IS_WIN and not self.deferred
+        if (only in (None, "ffmpeg") and full and self.managed(self.ffmpeg) and IS_WIN and not self.deferred
                 and "FFmpeg" not in failures and "ffmpeg" not in self.unconfirmed):
             try:
+                on_msg("_ffcheck", "")
                 self._update_ffmpeg(on_msg)
             except Exception:
                 failures.append("FFmpeg")
@@ -464,6 +570,10 @@ def http_bytes(url: str, timeout: int = 15, limit: int = 5_000_000) -> Optional[
 
 class DownloadCancelled(Exception):
     pass
+
+
+class ActivationDeferred(OSError):
+    """Keep the downloaded pair for the next start."""
 
 
 class ChecksumError(Exception):

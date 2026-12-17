@@ -184,7 +184,7 @@ Kutu is free and will stay free. If it saved you some time and you'd like to say
 - **Build the app and installer:** `build_exe.bat` (needs [Inno Setup](https://jrsoftware.org/isinfo.php) for the installer).
 - **Run the tests:** `run_tests.bat`, or see [tests/README.md](tests/README.md).
 - **Translate Kutu:** see [TRANSLATING.md](TRANSLATING.md). New languages and fixes are very welcome.
-- **Found a bug?** Settings → About → **Report a problem** opens an issue with your Kutu and Windows versions already filled in.
+- **Found a bug?** Settings → About → **Report a problem** opens a GitHub draft with Kutu, OS, language, helper and encoder details. Review it before posting.
 
 ## Logo and screenshots
 
