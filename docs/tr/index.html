@@ -139,6 +139,14 @@
       </div>
     </section>
 
+    <section class="wrap helpers" id="helpers">
+      <h2>Bir şeyler çalışmadığında</h2>
+      <p>Siteler değişiyor. İndirmeler yarıda kalıyor. Bazen de daha dün çalışan bir araç bugün bir anda çalışmamaya başlıyor.</p>
+      <p>Kutu her açılışta yardımcı araçlarını kontrol eder, güncel tutar ve bir sorun olduğunda sana haber verir. Bir araç bozulursa Kutu'yu yeniden kurmana gerek kalmadan doğrudan Ayarlar'dan onarabilirsin.</p>
+      <p>FFmpeg güncellemeleri ayrı bir klasörde hazırlanır. Böylece güncelleme yarıda kalırsa çalışan sürümünü kaybetmezsin.</p>
+      <a href="../site/img/helpers-tr.png"><img class="shot" src="../site/img/helpers-tr.png" width="1908" height="364" loading="lazy" alt="Kutu'nun Ayarlar sayfasında eksik FFprobe uyarısı ve FFmpeg'in yanındaki Onar düğmesi"></a>
+    </section>
+
     <section class="small">
       <div class="wrap">
         <div class="section-head">
@@ -178,25 +186,41 @@
         </li>
       </ol>
 
+      <div class="qa">
+        <details>
+          <summary>İndirdiğim dosyayı nasıl doğrulayabilirim?</summary>
+          <div>
+            <p>Kutu'nun her sürümünde <code>SHA256SUMS</code> adında bir dosya bulunur. Bu dosyayla indirdiğin kurulum dosyasının GitHub'da yayınlanan dosyayla aynı olduğunu kontrol edebilirsin.</p>
+            <ol>
+              <li><a href="https://github.com/MMT-Software/kutu/releases/latest">Sürüm sayfasını</a> aç ve kurulum dosyanla aynı sürüme ait <code>SHA256SUMS</code> dosyasını indir.</li>
+              <li><code>Kutu-Setup.exe</code> dosyasının bulunduğu klasörde PowerShell'i aç.</li>
+              <li>Aşağıdaki komutu çalıştır.</li>
+            </ol>
+            <p><code>Get-FileHash .\Kutu-Setup.exe -Algorithm SHA256</code></p>
+            <p>Çıkan değeri <code>SHA256SUMS</code> dosyasında <code>Kutu-Setup.exe</code> için yazan değerle karşılaştır. Büyük ve küçük harf farkı önemli değil. Değerler farklıysa kurulum dosyasını çalıştırma.</p>
+          </div>
+        </details>
+      </div>
+
       <div class="help" id="warnings">
         <h3>Tarayıcın ya da Windows seni durdurursa</h3>
-        <p>Kutu yeni çıktı ve henüz kod imzalı değil, bu yüzden Microsoft onu tanımıyor. Bu uyarıların tek sebebi bu. Az kişinin indirdiği her yeni uygulamada çıkarlar.</p>
+        <p>Kutu yeni çıktı ve henüz dijital olarak imzalanmadı. Bu yüzden Windows ya da tarayıcın kurulum dosyasının yaygın olarak indirilmediği konusunda seni uyarabilir. Kutu'yu her zaman resmi GitHub sayfamızdan indir. Güvenlik yazılımın belirli bir tehdit tespit ederse uyarıyı görmezden gelme. İnceleyebilmemiz için bize haber ver.</p>
         <div class="qa">
           <details>
             <summary>Edge "yaygın olarak indirilen bir dosya değil" diyor</summary>
-            <div><p>İndirilenleri aç (Ctrl+J), dosyanın üzerine gel ve <strong>⋯</strong> düğmesine, sonra <strong>Sakla</strong>'ya tıkla. <strong>Daha fazla göster</strong>'e, sonra <strong>Yine de sakla</strong>'ya tıkla.</p></div>
+            <div><p>Dosyayı resmi GitHub sayfamızdan indirdiysen ve aldığın tek uyarı buysa İndirilenleri aç (Ctrl+J), dosyanın üzerine gel ve <strong>⋯</strong> düğmesine, sonra <strong>Sakla</strong>'ya tıkla. <strong>Daha fazla göster</strong>'e, sonra <strong>Yine de sakla</strong>'ya tıkla.</p></div>
           </details>
           <details>
-            <summary>Chrome dosya için uyarı veriyor</summary>
-            <div><p>İndirilenleri aç (Ctrl+J) ve <strong>Sakla</strong>'yı seç.</p></div>
+            <summary>Chrome dosyanın yaygın olarak indirilmediğini söylüyor</summary>
+            <div><p>İndirilenleri aç (Ctrl+J) ve uyarıyı kontrol et. Chrome dosyanın tehlikeli olduğunu ya da kötü amaçlı yazılım içerdiğini söylüyorsa dosyayı çalıştırma.</p></div>
           </details>
           <details>
             <summary>Windows "Windows kişisel bilgisayarınızı korudu" diyor</summary>
-            <div><p><strong>Ek bilgi</strong>'ye, sonra <strong>Yine de çalıştır</strong>'a tıkla.</p></div>
+            <div><p><strong>Ek bilgi</strong>'ye tıkla ve dosyanın Kutu-Setup.exe olduğunu kontrol et. İndirdiğin dosyayı doğruladıysan ve kaynağına güveniyorsan <strong>Yine de çalıştır</strong>'ı seçebilirsin.</p></div>
           </details>
           <details>
-            <summary>Akıllı Uygulama Denetimi engelliyor</summary>
-            <div><p>Akıllı Uygulama Denetimi imzasız uygulamaları tamamen engeller ve bunu aşmanın bir yolu yok, kusura bakma. İmzalı sürümler yolda.</p></div>
+            <summary>Akıllı Uygulama Denetimi Kutu'yu engelliyor</summary>
+            <div><p>Windows, Akıllı Uygulama Denetimi'nde tek tek uygulamalara izin verme seçeneği sunmuyor. Kutu'yu dijital olarak imzalatmak için çalışıyoruz. <a href="https://github.com/MMT-Software/kutu#code-signing-policy">Kod imzalama politikamıza</a> göz atabilirsin.</p></div>
           </details>
         </div>
       </div>
@@ -216,12 +240,24 @@
           <div><p>Kodun tamamı herkesin okuyabileceği şekilde <a href="https://github.com/MMT-Software/kutu">GitHub'da</a>. Kutu seni takip etmez ve kendine ait bir sunucusu yoktur. İndirdiği araçlar doğrudan resmi kaynaklarından gelir ve Kutu, yayınlanan sağlama toplamıyla (checksum) eşleşmeyen her dosyayı reddeder. Kutu'nun kendi güncellemeleri de aynı şekilde kontrol edilir.</p></div>
         </details>
         <details>
-          <summary>Hangi sitelerde çalışıyor?</summary>
-          <div><p><a href="https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md">yt-dlp'nin desteklediği</a> her sitede, yani binden fazla sitede.</p></div>
+          <summary>Hangi siteler destekleniyor?</summary>
+          <div><p><a href="https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md">yt-dlp'nin desteklediği</a> her site, yani binden fazla site.</p></div>
         </details>
         <details>
           <summary>YouTube bir şeyi değiştirince Kutu çalışmayı bırakır mı?</summary>
           <div><p>Bazen, kısa bir süreliğine. Bir site bir şeyi değiştirdiğinde, Kutu'nun siteleri okumak için kullandığı yt-dlp bir düzeltme yayınlayana kadar o siteden indirmeler başarısız olabilir. Kutu bu düzeltmeyi yeni bir Kutu sürümüne gerek kalmadan kendiliğinden alır. Beklemek istemezsen Ayarlar'da <strong>Güncellemeleri denetle</strong> düğmesi var.</p></div>
+        </details>
+        <details>
+          <summary>Artık video indiremiyorum. Ne yapmalıyım?</summary>
+          <div><p>Ayarlar'ı aç ve <strong>Güncellemeleri denetle</strong>'ye tıkla. Kutu hem kendisi hem de yardımcı araçları için güncellemeleri kontrol eder. Bir aracın onarılması gerekiyorsa yanında <strong>Onar</strong> düğmesini göreceksin.</p></div>
+        </details>
+        <details>
+          <summary>FFmpeg neden "Güncelleme hazır" diyor?</summary>
+          <div><p>Güncelleme indirildi ve doğrulandı. Kutu, o sırada yaptığın işi bölmemek için yeni sürümü bir sonraki açılışta kullanmaya başlayacak. Kutu'yu sistem tepsisinde açık tutuyorsan oradan tamamen kapatıp tekrar aç.</p></div>
+        </details>
+        <details>
+          <summary>Bir sorunu nasıl bildirebilirim?</summary>
+          <div><p>Ayarlar → Hakkında → <strong>Sorun bildir</strong>'e tıkla. Kutu, bazı teknik bilgilerin önceden doldurulduğu bir GitHub taslağı açar. Ne olduğunu ve ne olmasını beklediğini anlat. Göndermeden önce her şeyi kontrol edip düzenleyebilirsin.</p><p>Bir güvenlik açığı bulduysan lütfen <a href="https://github.com/MMT-Software/kutu/security">özel olarak bildir</a>.</p></div>
         </details>
         <details>
           <summary>YouTube "Bot olmadığınızı onaylamak için oturum açın" diyor. Ne yapmalıyım?</summary>
@@ -241,11 +277,11 @@
         </details>
         <details>
           <summary>Mac ya da Linux'ta çalışır mı?</summary>
-          <div><p>Kutu Windows için yapıldı. yt-dlp ve FFmpeg kuruluysa macOS ve Linux'ta kaynak koddan çalışabilir ama bu test edilmedi.</p></div>
+          <div><p>Kutu Windows için yapıldı. yt-dlp ve FFmpeg kuruluysa macOS ve Linux'ta da kaynak koddan çalışabilir. Otomatik testler Linux'ta da çalıştırılıyor ama henüz iki platform için de resmi destek sunmuyoruz.</p></div>
         </details>
         <details>
           <summary>Kutu nerelere bağlanıyor?</summary>
-          <div><p>Sadece linkini yapıştırdığın sitelere, GitHub'a (güncellemeleri kontrol etmek, yt-dlp ve Deno'yu indirmek için), Deno kendini güncellerken Deno'nun kendi sunucularına ve FFmpeg için gyan.dev'e. Hesap ya da analiz aracı yok. Seninle ya da dosyalarınla ilgili hiçbir bilgi bir yere gönderilmez.</p></div>
+          <div><p>Linkini yapıştırdığın sitelere, güncellemeler ve yardımcı araçlar için GitHub'a, Deno kendini güncellerken Deno'nun kendi sunucularına ve FFmpeg için gyan.dev'e. Hesap ya da analiz aracı yok. Sorun bildir'e tıklarsan Kutu, düzenleyebileceğin bir sorun bildirimi taslağı hazırlamak için GitHub'a bazı teknik bilgiler de gönderir. Bu bilgilerin tam listesini <a href="https://github.com/MMT-Software/kutu#privacy">gizlilik politikamızda</a> bulabilirsin.</p></div>
         </details>
         <details>
           <summary>Neleri indirebilirim?</summary>
@@ -263,7 +299,9 @@
         <div>
           <h2>Kutu'yu kim yaptı?</h2>
           <p>Ben MMT-ElectriX, içerik üreticisiyim, Türk'üm, yazılımcı değilim. 10 yıl önce videolar paylaşmaya ilk başladığımdan beri sürekli bir video indirmem, videoyu kesmem ya da bir videoyu Discord dosya boyutu sınırının altına sıkıştırmam gerekiyordu. Bulduğum her araç ya reklamla doluydu, ya basit şeyleri ücretli yapmıştı ya da bilgisayarıma virüs bulaştıracakmış gibi görünüyordu. Ben de 2025'te ilk Kutu'yu yaptım, sonucunu görselde görebilirsin.</p>
-          <p>2026'da Kutu'yu Anthropic'in yapay zekâsı Claude ile sıfırdan yeniden yaptım. Kodu Claude yazdı. Kutu'nun ne olması ve ne olmaması gerektiğine ben karar verdim, her sürümü kendi bilgisayarımda test ettim ve hayalimdeki uygulamaya ulaşana kadar üzerinde çalıştım. Her yeni sürüm yayınlanmadan önce 200'den fazla otomatik test Kutu'yu kontrol ediyor. İçin rahat olsun.</p>
+          <p>2026'da Kutu'yu Anthropic'in yapay zekâsı Claude ile sıfırdan yeniden yaptım. İlk kodu Claude yazdı. Kutu'nun ne olması ve ne olmaması gerektiğine ben karar verdim, her sürümü hem kendi bilgisayarımda hem de temiz bir Windows kurulumunda test ettim ve hayalimdeki uygulamaya ulaşana kadar üzerinde çalıştım.</p>
+          <p>Bugün Kutu'yu geliştirmek için hem Claude'u hem de ChatGPT'yi kullanıyorum. İkisi de diğerinin yazdığı kodu bağımsız olarak inceliyor. Yayınladığım her sürümün sorumluluğu bana ait.</p>
+          <p>Yarıda kalan güncellemelerden konfeti animasyonuna kadar her şeyi kapsayan 350'den fazla otomatik test, her sürümden önce sorunları yakalamaya yardımcı oluyor. İçin rahat olsun.</p>
           <p>Yani Kutu, bir içerik üreticisi tarafından içerik üreticileri için yapıldı. Edit yaparken Kutu'da bir hatayla karşılaşırsan <a href="https://github.com/MMT-Software/kutu/issues">bana yaz</a>.</p>
         </div>
         <figure>
@@ -296,7 +334,9 @@
       <a href="https://github.com/MMT-Software/kutu">Kaynak kod</a>
       <a href="https://github.com/MMT-Software/kutu/releases">Tüm sürümler</a>
       <a href="https://github.com/MMT-Software/kutu/issues">Sorun bildir</a>
+      <a href="https://github.com/MMT-Software/kutu/security">Güvenlik</a>
       <a href="https://github.com/MMT-Software/kutu#privacy">Gizlilik</a>
+      <a href="https://github.com/MMT-Software/kutu#code-signing-policy">Kod imzalama politikası</a>
       <a href="https://github.com/MMT-Software/kutu/tree/main/brand">Logo ve ekran görüntüleri</a>
       <a href="../" hreflang="en" lang="en">English</a>
     </nav>

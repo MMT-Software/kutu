@@ -114,6 +114,12 @@ ul.plain li::before { content: ""; position: absolute; left: 2px; top: 0.62em; w
 .trio h3 + p { margin-top: 10px; }
 .trio.four { grid-template-columns: repeat(2, 1fr); }
 
+.helpers { max-width: 954px; }
+.helpers h2 + p { margin-top: 16px; }
+.helpers p { max-width: var(--read); }
+.helpers a { display: block; margin-top: 28px; }
+details code { overflow-wrap: anywhere; }
+
 /* The small things */
 .small { background: var(--surface); border-block: 1px solid var(--line); }
 .small ul.plain { columns: 2; column-gap: 56px; margin-top: 34px; }

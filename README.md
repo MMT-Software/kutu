@@ -61,6 +61,16 @@ Cutting and shrinking work here too, and you can change the speed from 0.5× to 
 
 ![The Convert page: three files going to GIF, MP3 and WEBP, with the video cut to four seconds](docs/convert.png)
 
+### When something stops working
+
+Websites change. Downloads get interrupted. Sometimes a tool that worked yesterday suddenly stops working today.
+
+Kutu checks its helpers when it starts, keeps them updated and tells you when something needs attention. If a helper is damaged, you can repair it directly from Settings without reinstalling Kutu.
+
+FFmpeg updates are prepared separately, so an interrupted update doesn't have to cost you your working installation.
+
+![Kutu Settings showing a missing FFprobe and the Repair button beside FFmpeg](docs/site/img/helpers-en.png)
+
 ### The small things
 
 - Converts faster with your graphics card (NVIDIA, AMD or Intel) and falls back to the processor when it can't.
@@ -80,14 +90,31 @@ Cutting and shrinking work here too, and you can change the speed from 0.5× to 
 
 Kutu runs on Windows 10 and 11 (64-bit).
 
+<details>
+<summary>How can I verify my download?</summary>
+
+Every Kutu release includes a file called `SHA256SUMS`. You can use it to check that your installer matches the one published on GitHub.
+
+1. Open the [release page](https://github.com/MMT-Software/kutu/releases/latest) and download `SHA256SUMS` from the same release as your installer.
+2. Open PowerShell in the folder containing `Kutu-Setup.exe`.
+3. Run the following command.
+
+```powershell
+Get-FileHash .\Kutu-Setup.exe -Algorithm SHA256
+```
+
+Compare the resulting hash with the one listed for `Kutu-Setup.exe` in `SHA256SUMS`. Uppercase and lowercase letters don't matter. If the hashes differ, don't run the installer.
+
+</details>
+
 ### If your browser or Windows stops you
 
-Kutu is new and its releases aren't code signed yet, so Microsoft doesn't recognize it. That's all these warnings mean: they show up for any new app that few people have downloaded so far.
+Kutu is new and its releases aren't digitally signed yet, so Windows and some browsers may warn you that the installer isn't commonly downloaded. Always download Kutu from our official GitHub releases. If your security software identifies a specific threat, don't ignore it. Please let us know so we can investigate.
 
-- **Edge says "Kutu-Setup.exe isn't commonly downloaded"** and leaves it unfinished. Open your downloads (Ctrl+J), point at the file and click **⋯**, then **Keep**. Click **Show more**, then **Keep anyway**.
-- **Chrome warns about the file.** Open your downloads (Ctrl+J) and choose **Keep**.
-- **Windows says "Windows protected your PC"** when you run it. Click **More info**, then **Run anyway**.
-- **Smart App Control is turned on.** It blocks unsigned apps completely and there's no way past it, sorry. Signed releases are on the way, see the [code signing policy](#code-signing-policy).
+- **Edge says "Kutu-Setup.exe isn't commonly downloaded"** and leaves it unfinished. If you downloaded it from our official GitHub releases and this is the only warning, open your downloads (Ctrl+J), point at the file and click **⋯**, then **Keep**. Click **Show more**, then **Keep anyway**.
+- **Chrome warns that the file isn't commonly downloaded.** Open your downloads (Ctrl+J) and check the warning. If Chrome identifies the file as dangerous or malicious, don't run it.
+- **Windows says "Windows protected your PC"** when you run it. Click **More info** and check that the file is Kutu-Setup.exe. If you've verified your download and trust its source, you can choose **Run anyway**.
+- **Smart App Control blocks Kutu.** Windows doesn't offer a way to allow individual apps through Smart App Control. We're working on getting Kutu digitally signed. See our [code signing policy](#code-signing-policy).
 
 ## Responsible use
 
@@ -104,13 +131,27 @@ Yes, completely. Every feature works without paying or signing up, and there's n
 The code is all here for anyone to read. Kutu doesn't track you and has no servers of its own. The tools it downloads come straight from their official sources, and Kutu refuses any file that doesn't match its published checksum. Kutu's own updates are checked the same way.
 
 **Why does Edge say Kutu-Setup.exe "isn't commonly downloaded"?**
-Edge and Windows trust a file once many people have downloaded it, and Kutu is new. It's not a sign that something was found in it. [Here's how to get past it](#if-your-browser-or-windows-stops-you); code signing will make it rarer.
+Kutu is new and its installer hasn't built up much reputation with Microsoft yet. This particular warning means Edge doesn't recognize the download as common. [Here's what to do if you see it](#if-your-browser-or-windows-stops-you).
 
-**Which sites work?**
+**Which sites are supported?**
 Every site [yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md), which is over a thousand.
 
 **Will Kutu stop working when YouTube changes something?**
 Sometimes, for a short while. When a site changes, downloads from it can fail until yt-dlp, the tool Kutu uses to read sites, releases a fix. Kutu gets that fix by itself, without a new version of Kutu. Settings also has a **Check for updates** button if you don't want to wait.
+
+**Downloads stopped working. What should I do?**
+
+Open Settings and click **Check for updates**. Kutu checks both itself and its helpers for available updates. If a helper needs repairing, you'll see a **Repair** button beside it.
+
+**Why does FFmpeg say "Update ready"?**
+
+The update has already been downloaded and verified. Kutu will start using it the next time you open the app, so it won't interrupt anything you're currently working on. If you keep Kutu in the system tray, quit it from there and open it again.
+
+**How do I report a problem?**
+
+Go to Settings → About → **Report a problem**. Kutu opens a GitHub issue draft with some useful technical details already filled in. Describe what happened and what you expected to happen. You can review and edit everything before posting.
+
+If you've found a security vulnerability, please [report it privately](https://github.com/MMT-Software/kutu/security) instead.
 
 **How do I download only part of a video?**
 On the Download page, click **Download only part of it** under the preview and type the start and end, like `1:10` and `3:10`. Leave the first box empty to start at the beginning, or the second to go to the end.
@@ -137,19 +178,23 @@ Only sometimes. YouTube usually gives that version only to people signed in with
 To `Downloads\Kutu`, sorted into Videos, Audio and Images folders. You can change that in Settings.
 
 **Does it work on Mac or Linux?**
-Kutu is made for Windows. It can run from source on macOS and Linux if yt-dlp and FFmpeg are installed, but that isn't tested.
+Kutu is made for Windows. It can also run from source on macOS and Linux if yt-dlp and FFmpeg are installed. Automated tests run on Linux too, but neither platform is officially supported yet.
 
 **How do I uninstall it?**
 Windows Settings → Apps → Installed apps → Kutu → Uninstall. That removes Kutu, its helpers, its history and its settings. The files you downloaded or converted stay where they are.
 
 ## Privacy
 
-Kutu doesn't track you. There are no accounts or analytics, and nothing about you or your files is sent anywhere. It only connects to:
+Kutu doesn't track you. There are no accounts, analytics or servers of our own. Your download history, settings and logs stay on your computer.
 
-- the sites whose links you paste, to show the preview and download what you asked for;
-- GitHub, to check for new versions of Kutu and to download and update yt-dlp and Deno;
-- Deno's own servers, when Deno updates itself;
+Kutu connects to:
+
+- The sites whose links you paste, to show the preview and download what you asked for.
+- GitHub, to check for Kutu updates and download Kutu and its helpers.
+- Deno's own servers, when Deno updates itself.
 - gyan.dev, to download and update FFmpeg.
+
+When you click **Report a problem**, Kutu opens a GitHub issue draft containing your Kutu version, operating system, system architecture, language, helper versions and statuses, and hardware encoding information. These details are sent to GitHub when the report page opens. You can review and edit the draft before publishing it. Kutu doesn't automatically attach your logs, files or download history.
 
 ## Code signing policy
 
@@ -166,7 +211,11 @@ I'm MMT-ElectriX, a Turkish content creator, I'm not a programmer. Ever since I 
 
 ![The first Kutu from 2025: a small window with four buttons](docs/kutu_2025.png)
 
-In 2026 I rebuilt it from scratch with Claude, Anthropic's AI. Claude wrote the code. I decided what Kutu should and shouldn't be, tested every version on my own PC and on a clean Windows install, and kept working until it became what I envisioned it to be. Over 200 automated tests run before every release, so you can rest easy.
+In 2026 I rebuilt it from scratch with Claude, Anthropic's AI. Claude wrote the original code, I decided what Kutu should and shouldn't be, tested every version on my own PC and on a clean Windows install, and kept working until it became what I envisioned it to be.
+
+Today, I use both Claude and ChatGPT to develop Kutu, with each independently reviewing the other's work and I take responsibility for what gets published.
+
+More than 350 automated tests help catch problems before each release, covering everything from interrupted updates to the confetti animation, so you can rest easy.
 
 So Kutu is made by a creator, for creators. If something gets in the way of your editing, [tell me](https://github.com/MMT-Software/kutu/issues).
 
