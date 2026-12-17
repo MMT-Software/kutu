@@ -12,11 +12,11 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
 
 - Repo: github.com/MMT-Software/kutu (moved from MMT-ElectriX/kutu on Dec 6, 2026; GitHub redirects the old name)
 - Website: mmt-software.github.io/kutu (English) and /kutu/tr/ (Turkish), served from `docs/`
-- 2.2.0 is in review. Settings shows each helper's version, status and repair options.
-  Check for updates checks Kutu and the helpers. A remembered version needs a fresh GitHub check
-  before installation. A later network failure keeps the release confirmed during this session.
-  Report a problem opens an editable GitHub draft with system, helper and encoder details.
-- Latest release: 2.1.0 (Dec 17, 2026: a reliability release, made by ChatGPT from its own code review and checked by
+- Latest release: 2.2.0 (Dec 17, 2026: written by ChatGPT, checked by Claude: Settings shows each helper's version
+  and status with its own Repair, Install or Try again button; Check for updates checks Kutu too; the update notice
+  shows at once and is remembered between starts (a remembered one needs a fresh GitHub check before installing, and
+  a later failed check keeps a release already confirmed this session); Report a problem fills in helper, encoder
+  and language details). 2.1.0 (Dec 17, 2026: a reliability release, made by ChatGPT from its own code review and checked by
   Claude over three rounds: helpers checked at every start, FFmpeg in its own version folders, honest update
   failures, dubs on videos with built-in audio, history times by event, many smaller fixes). 2.0.3 (Dec 15, 2026: the size shown is the size you get (preview and download pick the same stream, YouTube's Premium stream included), one forward-only progress bar, clipboard only suggests media links and respects dismissals, section links toggle with status lines, confetti, wrapping warning toasts). 2.0.2 (Dec 15: the mouse wheel no longer changes closed menus, a single video with
   unknown sizes only offers "Best available" (playlists say "Up to 1080p"), the preview card closes at once,

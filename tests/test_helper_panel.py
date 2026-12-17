@@ -185,6 +185,9 @@ def test_deferred_pair_offers_restart_in_both_places(window, monkeypatch):
 
 def test_slow_repair_footer_agrees_with_row(window, monkeypatch, pump):
     w = window
+    # On Linux the helpers come from PATH, which Kutu ignores once it can install its own: keep the real ones
+    found = {name: w.tools._find(name) for name in ("yt-dlp", "ffmpeg", "ffprobe", "deno")}
+    monkeypatch.setattr(w.tools, "_find", found.get)
     monkeypatch.setattr(tools.Tools, "can_install", staticmethod(lambda: True))
     w.tools.bad.add("yt-dlp")
 
