@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 import locale
 import os
 import re
@@ -66,6 +67,20 @@ def short_url(u: str, n: int = 48) -> str:
 
 
 # --------------------------------------------------------------------------- threads
+
+def _redact_urls(line: str) -> str:
+    """Keep the host for troubleshooting, discard paths, credentials, ports and queries."""
+    def host(match):
+        try:
+            name = urlparse(match.group()).hostname or ""
+            name = name.removeprefix("www.")
+            if re.fullmatch(r"[a-z0-9.-]+", name):
+                return name
+        except ValueError:
+            pass
+        return "[URL]"
+    return re.sub(r'(?i)https?://[^\s"<>]+', host, line)
+
 
 def log_error(where: str = "", exc=None):
     """Unexpected errors go to %LOCALAPPDATA%\\Kutu\\logs\\errors.txt (pythonw has no console to show them)."""
@@ -169,6 +184,8 @@ class KutuWindow(QMainWindow):
         self._tasks: set[QThread] = set()
         self.job: Optional[JobThread] = None
         self.job_ctx: dict = {}
+        self._panel_files = {}
+        self.starting = check_updates
         self.updating = False      # yt-dlp is being updated: downloads and previews wait
         self.bg_updating = False   # the rest (a new FFmpeg) is still downloading: nothing waits
         self.last_check = 0.0
@@ -202,7 +219,7 @@ class KutuWindow(QMainWindow):
         self.setAcceptDrops(True)
         self.resize(980, 760)
         self.fetch_timer = QTimer(self, singleShot=True, interval=600, timeout=self._fetch_info)
-        self.recent_timer = QTimer(self, interval=60_000, timeout=lambda: [self._refresh_session(p) for p in self.sessions])
+        self.recent_timer = QTimer(self, interval=60_000, timeout=self._refresh_history)
         self.recent_timer.start()
         self.upd_msg.connect(self._on_upd_msg)
         self.upd_progress.connect(self._on_upd_progress)
@@ -213,13 +230,14 @@ class KutuWindow(QMainWindow):
         self._setup_keyboard()
         self._apply_encoder()
 
-        if self.tools.missing():
-            self.go(PAGE_SETUP)
-        else:
+        if check_updates:
+            self.upd_text = ("upd_checking", "")
+            self._render_upd()
             self.go(PAGE_HOME)
-            self._detect_gpu()  # in parallel with the update: it only runs FFmpeg, which updates never touch in place
-            if check_updates:
-                self.check_updates()
+            self.set_update_btn.setEnabled(False)
+            self._spawn(self.tools.startup, self._startup_done, self._startup_error)
+        else:
+            self._startup_done(None)
         QTimer.singleShot(1200, self._greet_after_update)
         if check_updates:
             QTimer.singleShot(4000, self.check_app_update)  # after startup's own work, never in its way
@@ -227,6 +245,38 @@ class KutuWindow(QMainWindow):
             self.upd_timer = QTimer(self)
             self.upd_timer.timeout.connect(self._periodic_update)
             self.upd_timer.start(30 * 60 * 1000)
+
+    def _startup_error(self, error):
+        log_error("helper checks", (type(error), error, error.__traceback__))
+        # The checker failed. Keep prior results and don't send working installations to setup.
+        self.upd_text = ("upd_failed", "")
+        self._render_upd()
+        self._startup_done(None)
+
+    def _startup_done(self, checked):
+        self.starting = False
+        if self._quitting:
+            return
+        self.set_update_btn.setEnabled(True)
+        if self.files:
+            self._probe_later(self.files)
+        if self.stack.currentIndex() == PAGE_SETTINGS:
+            self._load_versions()
+        self._refresh_setup_rows()
+        if self.tools.missing():
+            self.upd_text = ("helpers_missing", "")
+            self._render_upd()
+            if self.stack.currentIndex() != PAGE_CONVERT:
+                self.go(PAGE_SETUP)
+            if self.tools.ffmpeg:
+                self._detect_gpu()
+        else:
+            if self.stack.currentIndex() == PAGE_SETUP:
+                self.go(PAGE_HOME)
+            self._detect_gpu()
+            if checked:
+                self.check_updates()
+        self._kick_queue()
 
     # ================================================================== layout
     def _build(self):
@@ -742,7 +792,7 @@ class KutuWindow(QMainWindow):
         card.lay.addWidget(self.reencode_note)
         self.dl_status = StatusPanel(lambda: self.t)
         self.dl_status.cancel_clicked.connect(self.cancel_job)
-        self.dl_status.show_clicked.connect(lambda: self.show_file(self.job_ctx.get("files", [])))
+        self.dl_status.show_clicked.connect(lambda: self.show_file(self._panel_files.get(self.dl_status, [])))
         v.addWidget(Responsive(card, self._side(self.dl_status, PAGE_DOWNLOAD)))
         v.addStretch(1)
         return self._scrollable(page)
@@ -874,7 +924,7 @@ class KutuWindow(QMainWindow):
         self.file_speed.currentIndexChanged.connect(lambda _i: self._update_cv_button())
         self.cv_status = StatusPanel(lambda: self.t)
         self.cv_status.cancel_clicked.connect(self.cancel_job)
-        self.cv_status.show_clicked.connect(lambda: self.show_file(self.job_ctx.get("files", [])))
+        self.cv_status.show_clicked.connect(lambda: self.show_file(self._panel_files.get(self.cv_status, [])))
         v.addWidget(Responsive(card, self._side(self.cv_status, PAGE_CONVERT)))
         v.addStretch(1)
         return self._scrollable(page)
@@ -1310,7 +1360,8 @@ class KutuWindow(QMainWindow):
             if unseen:
                 self.toasts.dismiss_page(page)  # you're looking at those results now
         self.stack.setCurrentIndex(page)
-        self.back_btn.setVisible(page in (PAGE_DOWNLOAD, PAGE_CONVERT, PAGE_SETTINGS))
+        self.home_paste.setEnabled(page == PAGE_HOME)
+        self.back_btn.setVisible(page in (PAGE_DOWNLOAD, PAGE_CONVERT, PAGE_SETTINGS, PAGE_SETUP))
         self.gear_btn.setVisible(page != PAGE_SETUP)
         self.tagline.setVisible(page in (PAGE_HOME, PAGE_SETUP))
         self._render_update_bar()
@@ -1324,6 +1375,9 @@ class KutuWindow(QMainWindow):
             QTimer.singleShot(0, self._clear_home_focus)
 
     def open_download(self, mode: str, url: str = ""):
+        if not self.starting and self.tools.missing():
+            self.go(PAGE_SETUP)
+            return
         self.seg.set(mode)
         self._apply_mode()
         if url:
@@ -1342,7 +1396,8 @@ class KutuWindow(QMainWindow):
         if self.stack.currentIndex() == PAGE_SETUP:
             return
         self._prev_page = self.stack.currentIndex()
-        self._load_versions()
+        if not self.starting:
+            self._load_versions()
         self.go(PAGE_SETTINGS)
 
     # ================================================================== clipboard
@@ -1445,7 +1500,7 @@ class KutuWindow(QMainWindow):
             return
         if url == self.info_url and self.info:
             return
-        if self.updating or not self.tools.ytdlp:
+        if self.starting or self.updating or not self.tools.ytdlp:
             self.fetch_timer.start(1500)  # try again once helpers are ready
             return
         self._kill_info()
@@ -1610,8 +1665,7 @@ class KutuWindow(QMainWindow):
             p = self.history.thumb_path(e["id"])
             if e.get("source") == url and e.get("kind") in ("video", "audio") and not p.exists():
                 small = jpeg_thumb(data)
-                if small:
-                    p.write_bytes(small)
+                if small and self.history.save_thumb(e["id"], small):
                     self._refresh_history()
         if req != self.info_req:
             return
@@ -1629,7 +1683,7 @@ class KutuWindow(QMainWindow):
         self._reset_name()
         self._reset_av()
         self._start_when_ready = ""
-        detail = (getattr(e, "detail", "") or str(e)).strip()
+        detail = _redact_urls((getattr(e, "detail", "") or str(e)).strip())
         if not (self.job and self.job_ctx.get("panel") is self.dl_status):  # never over a running job's log
             self.dl_status.reset()
             self.dl_status.append(self.t("pv_err_log") + "\n\n" + (detail or "(no output)"))
@@ -2133,7 +2187,7 @@ class KutuWindow(QMainWindow):
         if not engine.looks_like_url(url):
             self.dl_status.flash("bad_url")
             return
-        if self.tools.missing():
+        if not self.starting and self.tools.missing():
             self.go(PAGE_SETUP)
             return
         if not (self.info is not None and self.info_url == url):
@@ -2212,7 +2266,7 @@ class KutuWindow(QMainWindow):
         return ("dl", mode, self.url.text().strip(), h, self.format.currentData(), self.speed.currentData(),
                 self.edit_friendly.isChecked() if mode == "video" else None, tuple(items), self._dl_cut()[0],
                 self.dl_fit.value() if self.dl_fit.combo.isEnabled() else None, self._custom_name(),
-                self._av_audio(), (self._av_sub() or {}).get("key"), self._av_burn())
+                self._av_audio(), (self._av_sub() or {}).get("key"), self._av_burn(), os.path.normcase(self.outdir))
 
     def _cooldown_dl(self, seconds: int = 5):
         """A few seconds where the *same* download can't be started again (double clicks).
@@ -2290,7 +2344,8 @@ class KutuWindow(QMainWindow):
         added = [self._file_info(p) for p in new]
         self.files += added
         self._refresh_cv()
-        self._probe_later(added)
+        if not self.starting:
+            self._probe_later(added)
         if focus_list:  # keyboard users continue straight into the list
             QTimer.singleShot(0, lambda: self.file_list.enter())
 
@@ -2460,7 +2515,7 @@ class KutuWindow(QMainWindow):
 
     def _want_frames(self):
         """Fetch the preview of each PNG frame whose time changed (in the background)."""
-        if not self.tools.ffmpeg:
+        if self.starting or not self.tools.ffmpeg:
             return
         for f in self._supported():
             at, err = self._file_frame(f)
@@ -2485,7 +2540,7 @@ class KutuWindow(QMainWindow):
                        f.get("frame_at", ""))
                       for f in self.files),
                 self.file_speed.currentData(), self.gif_width.currentData(), self.gif_fps.currentData(),
-                self.cv_fit.value())
+                self.cv_fit.value(), os.path.normcase(self.outdir))
 
     def _file_cut(self, f: dict) -> tuple:
         """(cut or None, error key or None, which box is wrong) for one file's ✂ fields."""
@@ -2675,7 +2730,10 @@ class KutuWindow(QMainWindow):
             if self._file_frame(f)[1]:
                 self.cv_status.flash(self._file_frame(f)[1])
                 return
-        if any(f["kind"] != "image" for f in sup) and self.tools.missing():
+        if self.starting and any(f["kind"] != "image" for f in sup):
+            self.cv_status.flash("upd_checking")
+            return
+        if any(f["kind"] != "image" for f in sup) and "ffmpeg" in self.tools.missing():
             self.go(PAGE_SETUP)
             return
         batch = None
@@ -2713,11 +2771,11 @@ class KutuWindow(QMainWindow):
         """Exactly the signature start_convert/start_gif give the job (so 'already running' can be shown)."""
         sp = self.file_speed.currentData()
         if f["fmt"] == "frame":
-            return ("frame", str(f["path"]), self._file_frame(f)[0])
+            return ("frame", os.path.normcase(self.outdir), str(f["path"]), self._file_frame(f)[0])
         if f["fmt"] == "gif":
             start, end = cut or (None, None)
-            return ("gif", str(f["path"]), self.gif_width.currentData(), self.gif_fps.currentData(), start, end, sp)
-        return ("cv", str(f["path"]), f["fmt"], sp if f["kind"] != "image" else 1.0, cut, fit_mb)
+            return ("gif", os.path.normcase(self.outdir), str(f["path"]), self.gif_width.currentData(), self.gif_fps.currentData(), start, end, sp)
+        return ("cv", os.path.normcase(self.outdir), str(f["path"]), f["fmt"], sp if f["kind"] != "image" else 1.0, cut, fit_mb)
 
     def start_convert(self, f: dict, batch: Optional[str] = None, cut: Optional[tuple] = None,
                       fit_mb: Optional[float] = None, force: bool = False) -> bool:
@@ -2796,6 +2854,8 @@ class KutuWindow(QMainWindow):
         """Start now, or queue behind whatever is running. Every setting was captured in fn already.
         sig identifies 'the same job with the same settings'; an identical one already running or
         queued is refused instead of being done twice."""
+        if self.upd_state == "installing":
+            return False
         if sig and (sig == self.job_ctx.get("sig") and self.job or any(q.get("sig") == sig for q in self.queue)):
             if warn_on is not None:  # on the button you just pressed, where progress can't overwrite it
                 warn_on.warn(self.t("dup_job_short"))
@@ -2807,7 +2867,7 @@ class KutuWindow(QMainWindow):
         if thumb:
             small = jpeg_thumb(thumb)
             if small:
-                self.history.thumb_path(e["id"]).write_bytes(small)
+                self.history.save_thumb(e["id"], small)
         item = {"id": e["id"], "panel": panel, "fn": fn, "entry": entry, "sig": sig,
                 "page": PAGE_DOWNLOAD if panel is self.dl_status else PAGE_CONVERT}
         if busy:
@@ -2821,7 +2881,7 @@ class KutuWindow(QMainWindow):
     def _start(self, item: dict):
         self.history.update(item["id"], status="running")
         panel = item["panel"]
-        self.job_ctx = {"id": item["id"], "panel": panel, "log": [], "files": [], "entry": item["entry"],
+        self.job_ctx = {"id": item["id"], "panel": panel, "log": deque(maxlen=3000), "files": [], "entry": item["entry"],
                         "sig": item.get("sig"), "page": item["page"]}
         self.job = JobThread(item["fn"])
         self.job.progress.connect(self._on_progress)
@@ -2831,12 +2891,14 @@ class KutuWindow(QMainWindow):
         self.job.cancelled.connect(self._on_cancelled)
         self.job.finished.connect(self._on_job_end)
         self._set_busy(True)
+        self._panel_files.pop(panel, None)
         panel.start()
         self.job.start()
         self._refresh_queue()
         self._refresh_history()
 
     def _refresh_queue(self):
+        self.clear_btn.setEnabled(not (self.job or self.queue))
         for p in (self.dl_status, self.cv_status):
             p.set_queue(len(self.queue))
         self._update_activity()
@@ -2849,16 +2911,22 @@ class KutuWindow(QMainWindow):
                 self._batch_step(q["entry"], None)
         self.queue = [q for q in self.queue if q["id"] != e["id"]]
         self.history.update(e["id"], status="cancelled")
+        self._resume_waiting_update()
         self._refresh_queue()
         self._refresh_history()
         QTimer.singleShot(0, self._drop_focus_after_remove)
+
+    def _history_warning(self):
+        self.toasts.push(False, self.t("history_delete_failed"), self.t("try_again_moment"), "",
+                         self.t("close"), lambda: None, self.stack.currentIndex())
 
     def forget_entry(self, e: dict):
         if e.get("status") == "running":
             return
         if e.get("status") == "queued":
             return self.unqueue(e)
-        self.history.remove(e["id"])
+        if not self.history.remove(e["id"]):
+            self._history_warning()
         self._refresh_history()
         QTimer.singleShot(0, self._drop_focus_after_remove)
 
@@ -2873,8 +2941,7 @@ class KutuWindow(QMainWindow):
 
     def _set_busy(self, busy: bool):
         # downloads/conversions stay clickable while busy: they just join the queue
-        for w in (self.update_btn, self.clear_btn, self.set_update_btn):
-            w.setEnabled(not busy)
+        self.clear_btn.setEnabled(not (busy or self.queue))
         for w in (self.update_btn, self.set_update_btn):  # a check already running can't be started again
             w.setEnabled(not (busy or self.bg_updating))
 
@@ -2883,6 +2950,7 @@ class KutuWindow(QMainWindow):
             self.job.runner.cancel()
 
     def _on_log(self, line: str):
+        line = _redact_urls(line)
         self.job_ctx["log"].append(line)
         self.job_ctx["panel"].append(line)
 
@@ -2982,6 +3050,7 @@ class KutuWindow(QMainWindow):
     def _on_done(self, files: list):
         ctx = self.job_ctx
         ctx["files"] = files
+        self._panel_files[ctx["panel"]] = list(files)
         upd = {"status": "ok", "files": files}
         if files and ctx["entry"].get("title") == ctx["entry"].get("source") and ctx["entry"]["kind"] != "convert":
             upd["title"] = Path(files[0]).stem.split(" [")[0]  # we never got the title from the preview
@@ -3034,6 +3103,7 @@ class KutuWindow(QMainWindow):
     def _on_failed(self, key: str, detail: str):
         ctx = self.job_ctx
         if detail:
+            detail = _redact_urls(detail)
             ctx["log"].append("\n" + detail)
             ctx["panel"].append("\n" + detail)
         self.history.update(ctx["id"], status="failed", error=key)
@@ -3058,7 +3128,7 @@ class KutuWindow(QMainWindow):
     def _on_job_end(self):
         ctx = self.job_ctx
         try:
-            self.history.log_path(ctx["id"]).write_text("\n".join([f"Kutu {__version__}"] + ctx["log"]), encoding="utf-8")
+            self.history.log_path(ctx["id"]).write_text("\n".join([f"Kutu {__version__}", *ctx["log"]]), encoding="utf-8")
         except OSError:
             pass
         ctx["panel"].finish()
@@ -3099,14 +3169,19 @@ class KutuWindow(QMainWindow):
         return (self.history.version, self.t.lang, int(time.time() // 60))
 
     def clear_history(self):
+        if self.job or self.queue:
+            return
         if QMessageBox.question(self, "Kutu", self.t("clear_confirm")) == QMessageBox.Yes:
-            self.history.clear()
+            if self.job or self.queue:
+                return
+            if not self.history.clear():
+                self._history_warning()
             self._refresh_history()
 
     def show_log(self, e: dict):
         p = self.history.log_path(e["id"])
         text = p.read_text(encoding="utf-8", errors="replace") if p.exists() else self.t("no_log")
-        LogDialog(self, self.t, e.get("title") or "", text).exec()
+        LogDialog(self, self.t, _redact_urls(e.get("title") or ""), _redact_urls(text)).exec()
 
     def show_file(self, files: list):
         target = next((f for f in files if Path(f).exists()), None)
@@ -3160,6 +3235,7 @@ class KutuWindow(QMainWindow):
             self.go(PAGE_HOME)
             return
         self._setup_live = {}
+        self.back_btn.setEnabled(False)
         self.setup_btn.setEnabled(False)
         self.setup_bar.show()
         self.setup_status.setProperty("error", False)
@@ -3181,6 +3257,7 @@ class KutuWindow(QMainWindow):
             self.setup_bar.setValue(int(pct))
 
     def _setup_done(self):
+        self.back_btn.setEnabled(True)
         self.tools.refresh()
         self.upd_text = ("helpers_ok", "")
         self._render_upd()
@@ -3195,6 +3272,7 @@ class KutuWindow(QMainWindow):
             self.go(PAGE_HOME)
 
     def _setup_failed(self, e: BaseException):
+        self.back_btn.setEnabled(True)
         self._setup_live = {k: v for k, v in getattr(self, "_setup_live", {}).items() if v == "done"}
         self.tools.refresh()
         self.setup_bar.hide()
@@ -3214,7 +3292,7 @@ class KutuWindow(QMainWindow):
 
     def _hold(self) -> bool:
         """Jobs wait for yt-dlp's update and for the GPU check (or the first one would run on the CPU)."""
-        return self.updating or (not self.gpu_checked and bool(self.tools.ffmpeg))
+        return self.starting or self.updating or (not self.gpu_checked and bool(self.tools.ffmpeg))
 
     def _kick_queue(self):
         if self.queue and not self.job and not self._hold():
@@ -3347,12 +3425,12 @@ class KutuWindow(QMainWindow):
             return
         self.upd_state = "installing"
         self._render_update_bar()
-        self.settings.setValue("updated_from", __version__)
         try:
             updater.run_installer(path)
         except OSError as e:
             self._on_update_failed(e)
             return
+        self.settings.setValue("updated_from", __version__)
         QTimer.singleShot(600, self._quit_for_update)  # a moment to show "Installing…"
 
     def _quit_for_update(self):
@@ -3388,7 +3466,7 @@ class KutuWindow(QMainWindow):
             self.settings.remove("updated_from")
 
     def check_updates(self, force_full: bool = False):
-        if self.updating or self.bg_updating or self.job:
+        if self.starting or self.updating or self.bg_updating or self.job:
             return
         self.last_check = time.time()
         last = self.settings.value("last_full_update", 0, type=float)
@@ -3400,12 +3478,17 @@ class KutuWindow(QMainWindow):
         self._render_upd()
 
         def work():
+            failures = []
             if install_deno:
                 self.upd_msg.emit("setup_downloading", "Deno")
-                self.tools.install(["deno"], lambda n, p: None)
-            self.tools.apply_staged()  # an FFmpeg fetched earlier, if Kutu stayed open since (nothing is running now)
-            self.tools.update(full, lambda k, d: self.upd_msg.emit(k, d), lambda: self.upd_msg.emit("_ready", ""))
-            return full
+                try:
+                    self.tools.install(["deno"], lambda n, p: None)
+                except Exception:
+                    failures.append("Deno")
+            # FFmpeg activation is startup-only. Never switch binaries under a running preview.
+            failed = self.tools.update(full, lambda k, d: self.upd_msg.emit(k, d),
+                                       lambda: self.upd_msg.emit("_ready", ""))
+            return full, failures + (failed or [])
 
         self._spawn(work, self._upd_done, self._upd_failed)
 
@@ -3413,9 +3496,6 @@ class KutuWindow(QMainWindow):
         if key == "_ready":  # yt-dlp is done: let downloads go while FFmpeg (if any) keeps downloading
             self.updating = False
             self.tools.refresh()
-            if self.upd_text[0] in ("upd_checking", "upd_ytdlp", "setup_downloading"):
-                self.upd_text = ("helpers_ok", "")
-                self._render_upd()
             self._kick_queue()
             return
         self.upd_text = (key, detail)
@@ -3429,11 +3509,25 @@ class KutuWindow(QMainWindow):
             text = self.t(key, name=d)
         else:
             text = self.t(key, v=d) if "{v}" in self.t(key) else self.t(key)
+        if key == "helpers_ok" and self.tools.unconfirmed:
+            names = {"ffmpeg": "FFmpeg", "deno": "Deno", "yt-dlp": "yt-dlp"}
+            pending = ", ".join(names[n] for n in sorted(self.tools.unconfirmed))
+            key, text = "helper_unconfirmed", self.t("helper_unconfirmed", names=pending)
+        elif key == "helpers_ok" and self.tools.deferred:
+            key, text = "helper_deferred", self.t("helper_deferred")
+        if key == "upd_failed" and d:
+            text = self.t("helper_issue", names=d)
         dot = {"helpers_ok": "#5FD49A", "upd_failed": "#FF6B6B", "helpers_missing": "#FF6B6B"}.get(key, "#FFB24A")
         self.tools_label.setText(f'<span style="color:{dot}">●</span>&nbsp;&nbsp;{text}')
 
-    def _upd_done(self, full: bool):
-        if full:
+    def _upd_done(self, result):
+        full, failures = result
+        if failures:
+            self._after_update()
+            self.upd_text = ("upd_failed", ", ".join(failures))
+            self._render_upd()
+            return
+        if full and not self.tools.deferred and not self.tools.unconfirmed:
             self.settings.setValue("last_full_update", time.time())
         self._after_update()
         if self.upd_text[0] in ("upd_checking", "upd_ytdlp", "setup_downloading"):
@@ -3475,6 +3569,8 @@ class KutuWindow(QMainWindow):
             e.ignore()
             self._quitting = False
             return
+        self._quitting = True
+        self.fetch_timer.stop()
         self._kill_info()
         for q in self.queue:
             self.history.update(q["id"], status="cancelled")
@@ -3718,9 +3814,9 @@ class KutuWindow(QMainWindow):
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self._escape)
         QShortcut(QKeySequence("Alt+Left"), self, activated=self._escape)
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)
-        paste = QShortcut(QKeySequence.Paste, self.stack.widget(PAGE_HOME))
-        paste.setContext(Qt.WidgetWithChildrenShortcut)
-        paste.activated.connect(self._paste_on_home)
+        # Home deliberately leaves focus on the window, outside the page widget.
+        self.home_paste = QShortcut(QKeySequence.Paste, self)
+        self.home_paste.activated.connect(self._paste_on_home)
 
     def _reset_panel_if_idle(self, page: int):
         panel = self.dl_status if page == PAGE_DOWNLOAD else self.cv_status
@@ -3851,7 +3947,6 @@ def run():
         if app._mutex is None:
             sys.exit(0)
     engine.clean_old_work()
-    Tools().apply_staged()
     app.setApplicationName("Kutu")
     app.setStyle("Fusion")
     app.setPalette(dark_palette())

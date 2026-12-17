@@ -27,7 +27,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 if os.name == "nt" and not os.environ.get("KUTU_BIN"):
     real_bin = Path(os.environ.get("LOCALAPPDATA", "")) / "Kutu" / "bin"
-    if (real_bin / "ffmpeg.exe").is_file():
+    if (real_bin / "ffmpeg.exe").is_file() or (real_bin / "ffmpeg-versions").is_dir():
         os.environ["KUTU_BIN"] = str(real_bin)
 
 MEDIA = Path(__file__).resolve().parent / ".media"

@@ -359,6 +359,16 @@ def test_shift_srt_follows_cut_and_speed():
     assert engine.shift_srt("nothing useful") == ""
 
 
+def test_muxed_dub(run, tools, server, tmp_path):
+    info = yt_like_info(server)
+    info["formats"][0].update(url=f"{server}/clip_b.mp4", acodec="mp4a", language="en")
+    assert engine.pick_streams(info, 360, True) == "v"
+    assert engine.pick_streams(info, 360, True, "es") == "v+a-es"
+    files, _ = run(lambda r: engine.download_video(r, tools, info["webpage_url"], tmp_path,
+                                                   info=info, audio_lang="es"))
+    assert sample_rate(tools, files[0]) == 22050
+
+
 def test_download_with_dub_and_subtitles(run, tools, server, tmp_path):
     info = yt_like_info(server)
     s = engine.summarize(info)
@@ -696,3 +706,54 @@ def test_progress_only_moves_forward_and_ends_with_the_file():
     pl = _feed(False, [(50, "st_downloading|1/4"), (100, "st_downloading|1/4"), (0, "st_downloading|2/4"),
                        (100, "st_downloading|4/4")])
     assert pl == sorted(pl) and abs(pl[1] - 75 / 4) < 0.01 and abs(pl[3] - 75) < 0.01
+
+
+def test_colour_key_and_cancelled_conversion(tools, tmp_path):
+    from PIL import Image
+    src = tmp_path / "transparent.png"
+    Image.new("RGB", (20, 20), "red").save(src, transparency=(255, 0, 0))
+    runner = engine.Runner()
+    runner.cancel()
+    with pytest.raises(engine.Cancelled):
+        engine.convert_file(runner, tools, src, "jpg", tmp_path)
+    assert not list(tmp_path.glob("*.jpg"))
+    for fmt in ("jpg", "webp"):
+        out, = engine.convert_file(engine.Runner(), tools, src, fmt, tmp_path)
+        with Image.open(out) as im:
+            if fmt == "jpg":
+                assert im.getpixel((0, 0)) == (255, 255, 255)
+            else:
+                assert im.convert("RGBA").getpixel((0, 0))[3] == 0
+
+
+def test_no_orphan_subtitle_on_failed_move(tmp_path):
+    src = tmp_path / "in.srt"
+    src.write_text("subtitles")
+    dest = tmp_path / "out.mp4"
+    with pytest.raises(OSError):
+        engine._save_pair(tmp_path / "missing.mp4", src, dest)
+    assert not dest.with_suffix(".srt").exists()
+    dest.with_suffix(".srt").write_text("existing")
+    with pytest.raises(FileExistsError):
+        engine._save_pair(tmp_path / "missing.mp4", src, dest)
+    assert dest.with_suffix(".srt").read_text() == "existing"
+
+
+
+def test_stale_muxed_dub_section(run, tools, server, tmp_path, monkeypatch):
+    info = yt_like_info(server)
+    info["duration"] = 7200
+    info["formats"][0].update(url=f"{server}/clip_b.mp4", acodec="mp4a", language="en")
+    stale = dict(info, _kutu_fetched=0, formats=[])
+    monkeypatch.setattr(engine, "fetch_info", lambda *args, **kwargs: info)
+    files, logs = run(lambda r: engine.download_video(r, tools, info["webpage_url"], tmp_path,
+                                                      cut=(0.5, 2), info=stale, audio_lang="es"))
+    assert any("--download-sections" in line for line in logs)
+    assert sample_rate(tools, files[0]) == 22050 and abs(dur(tools, files[0]) - 1.5) < .25
+
+
+@pytest.mark.parametrize("fn", [engine.download_audio, engine.download_video])
+def test_missing_dub_is_not_replaced(tools, server, tmp_path, fn):
+    info = yt_like_info(server)
+    with pytest.raises(engine.KutuError, match="err_dub"):
+        fn(engine.Runner(), tools, info["webpage_url"], tmp_path, info=info, audio_lang="tr")

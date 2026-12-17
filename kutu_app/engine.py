@@ -690,10 +690,16 @@ def pick_streams(info: dict, max_height: Optional[int], edit_friendly: bool,
     if not vids:
         return None
     top = max(short_side(f.get("width"), f.get("height")) for f in vids)
-    v = _best_video([f for f in vids if short_side(f.get("width"), f.get("height")) == top], edit_friendly)
-    if v.get("acodec") not in (None, "none"):
-        return str(v["format_id"])
+    candidates = [f for f in vids if short_side(f.get("width"), f.get("height")) == top]
+    if audio_lang:
+        candidates = [f for f in candidates if f.get("acodec") in (None, "none")
+                      or f.get("language") == audio_lang] or candidates
+    v = _best_video(candidates, edit_friendly)
     a = _best_audio(fmts, edit_friendly, audio_lang)
+    if v.get("acodec") not in (None, "none") and (not audio_lang or v.get("language") == audio_lang):
+        return str(v["format_id"])
+    if audio_lang and (not a or a.get("language") != audio_lang):
+        return None
     return f"{v['format_id']}+{a['format_id']}" if a and a.get("format_id") else None
 
 
@@ -1196,6 +1202,16 @@ def _run_ytdlp(runner: Runner, cmd: list[str], expected: int = 1, length: Option
     return files
 
 
+def _refresh_dub(runner, tools, url):
+    runner.check()
+    try:
+        info = fetch_info(tools, url, register=lambda p: setattr(runner, "_proc", p))
+    finally:
+        runner._proc = None
+        runner.check()
+    return info
+
+
 def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
                    max_height: Optional[int] = None, edit_friendly: bool = True,
                    speed: float = 1.0, fmt: str = "mp4", info: Optional[dict] = None,
@@ -1217,15 +1233,26 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
             sort += ["vcodec:h264", "acodec:aac"]
         if items:  # a dub or subtitle language is picked per video, not for a whole playlist
             audio_lang, sub = None, None
-        pick = f"bv*+ba[language={audio_lang}]/bv*+ba/b" if audio_lang else "bv*+ba/b"
+        if audio_lang and time.time() - (info or {}).get("_kutu_fetched", 0) >= 20 * 60:
+            info = _refresh_dub(runner, tools, url)
+        pick = "bv*+ba/b"
         exact = None if items else pick_streams(info, max_height, edit_friendly, audio_lang)
-        if exact:  # the very streams the preview's size was worked out from; yt-dlp's own pick if they're gone
+        if audio_lang:
+            if not exact:
+                raise KutuError("err_dub")
+            pick = exact  # never silently fall back to another language
+        elif exact:  # the very streams the preview's size was worked out from; yt-dlp's own pick if they're gone
             pick = f"{exact}/{pick}"
-        vc = next((str(f.get("vcodec")) for f in (info or {}).get("formats") or []
-                   if exact and f.get("format_id") == exact.split("+")[0]), "")
+        video = next((f for f in (info or {}).get("formats") or []
+                      if exact and str(f.get("format_id")) == exact.split("+")[0]), {})
+        vc = str(video.get("vcodec", ""))
+        replace_audio = bool(audio_lang and exact and "+" in exact and video.get("acodec") not in (None, "none"))
         runner.overall.heavy = bool(fit_mb or speed != 1 or cut or ((edit_friendly or fmt == "mov")
                                                                     and not vc.startswith(("avc1", "h264"))))
         cmd = _ytdlp_base(tools, work) + ["-f", pick, "-S", ",".join(sort), "--merge-output-format", "mkv"]
+        if replace_audio:
+            # Keep the requested second input, then remove the first input's embedded audio.
+            cmd += ["--audio-multistreams", "--postprocessor-args", "Merger+ffmpeg_o:-map -0:a"]
         if fmt in COVER_FORMATS and not fit_mb:  # the thumbnail becomes the file's cover in File Explorer
             cmd += ["--write-thumbnail", "--convert-thumbnails", "jpg"]
         _fetch_subs(runner, tools, work, url, info, sub)
@@ -1238,7 +1265,11 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
             cut = check_cut(cut, dur)
             if use_sections(cut, dur, True):  # cut and speed happen while downloading
                 runner.on_log("Downloading only the part you picked.")
-                files = _run_ytdlp(runner, cmd + _section_args(cut, True, speed) + _source_args(url, info, work),
+                section = _section_args(cut, True, speed)
+                if replace_audio:
+                    # Sections bypass the merger. Select picture from input 0 and the dub from input 1.
+                    section[-1] += " -map -0 -map -1 -map 0:V:0 -map 1:a:0"
+                files = _run_ytdlp(runner, cmd + section + _source_args(url, info, work),
                                    length=_cut_length(cut, info))
                 local_speed = 1.0
             else:  # whole file at full speed; cut + speed + codec later in one local pass
@@ -1273,12 +1304,26 @@ def download_video(runner: Runner, tools: Tools, url: str, outdir: Path,
                 dest = unique_path(fit_path(outdir, f.stem, tags, fmt))
             if srt and not burn:  # same name as the video, so editors and players pair them up
                 dest = unique_pair(dest, ".srt")
-                shutil.move(str(srt), dest.with_suffix(".srt"))
-            shutil.move(str(f2), dest)
+                _save_pair(f2, srt, dest)
+            else:
+                shutil.move(str(f2), dest)
             out.append(dest)
         return out
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _save_pair(video: Path, subs: Path, dest: Path):
+    sidecar = dest.with_suffix(".srt")
+    # Create exclusively so rollback never removes an existing subtitle.
+    target = sidecar.open("xb")
+    try:
+        with target, subs.open("rb") as source:
+            shutil.copyfileobj(source, target)
+        shutil.move(str(video), dest)
+    except OSError:
+        sidecar.unlink(missing_ok=True)
+        raise
 
 
 def _cut_input(cut: Optional[tuple], length: Optional[float]) -> tuple[list[str], Optional[float]]:
@@ -1358,9 +1403,14 @@ def download_audio(runner: Runner, tools: Tools, url: str, outdir: Path, speed: 
     work = new_work_dir()
     try:
         sel = {"m4a": "ba[acodec^=mp4a]/ba/b", "opus": "ba[acodec=opus]/ba/b"}.get(fmt, "ba/b")
-        if audio_lang and not items:  # the dub you picked; the default track if it's gone
+        if audio_lang and not items:
+            if time.time() - (info or {}).get("_kutu_fetched", 0) >= 20 * 60:
+                info = _refresh_dub(runner, tools, url)
+            if not any(f.get("language") == audio_lang and f.get("acodec") not in (None, "none")
+                       and f.get("vcodec") in (None, "none") for f in info.get("formats", [])):
+                raise KutuError("err_dub")
             want = [c.replace("ba", f"ba[language={audio_lang}]", 1) for c in sel.split("/") if c.startswith("ba")]
-            sel = "/".join(want + [sel])
+            sel = "/".join(want)
         base = _ytdlp_base(tools, work) + ["-f", sel]
         if fmt in COVER_FORMATS and not fit_mb:  # becomes the file's cover (not when it must fit a size)
             base += ["--write-thumbnail", "--convert-thumbnails", "jpg"]
@@ -1609,7 +1659,9 @@ def convert_file(runner: Runner, tools: Tools, src: Path, target: str, outdir: P
     try:
         tmp = work / f"out.{target}"
         if kind == "image":
+            runner.check()
             _convert_image(runner, src, tmp, target)
+            runner.check()
             runner.on_progress(100, "st_done")
             tags = []
         else:
@@ -1789,7 +1841,7 @@ def _convert_image(runner: Runner, src: Path, dest: Path, target: str):
             im.seek(0)  # first frame of animated webp/gif
             im = ImageOps.exif_transpose(im)
             if target == "jpg":
-                if im.mode in ("RGBA", "LA", "P"):
+                if im.mode in ("RGBA", "LA", "P") or "transparency" in im.info:
                     im = im.convert("RGBA")
                     runner.on_log("JPG has no transparency: transparent areas become white.")
                     bg = Image.new("RGB", im.size, (255, 255, 255))  # transparent → white, not black
@@ -1803,7 +1855,7 @@ def _convert_image(runner: Runner, src: Path, dest: Path, target: str):
                     im = im.convert("RGBA")
                 im.save(dest, "PNG", optimize=True)
             elif target == "webp":
-                if im.mode not in ("RGB", "RGBA"):
+                if im.mode not in ("RGB", "RGBA") or "transparency" in im.info:
                     im = im.convert("RGBA")
                 lossless = src.suffix.lower() in (".png", ".bmp", ".tif", ".tiff", ".gif")
                 im.save(dest, "WEBP", quality=92, lossless=lossless, method=6)

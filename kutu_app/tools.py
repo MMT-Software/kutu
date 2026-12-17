@@ -6,6 +6,7 @@ on PATH can't be updated or trusted to have the right encoders); elsewhere PATH 
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -24,6 +25,7 @@ from typing import Callable, Optional
 
 IS_WIN = os.name == "nt"
 NO_WINDOW = 0x08000000 if IS_WIN else 0
+from .ffmpeg_store import FFmpegStore
 from . import REPO_URL, __version__
 
 UA = {"User-Agent": f"Kutu/{__version__} ({REPO_URL}) media toolbox"}
@@ -111,18 +113,53 @@ def _tempdir(parent: Path):
         return tempfile.TemporaryDirectory(dir=parent, prefix="dl-")
 
 
-def _run(cmd: list[str], timeout: int = 120) -> tuple[int, str]:
+def _run(cmd: list[str], timeout: int = 120) -> tuple[Optional[int], str]:
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            creationflags=NO_WINDOW, timeout=timeout, stdin=subprocess.DEVNULL)
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except (OSError, subprocess.TimeoutExpired) as e:
-        return 1, str(e)
+        # No exit code means the probe itself was inconclusive.
+        if getattr(e, "winerror", None) in (193, 216):  # invalid executable
+            return 1, str(e)
+        return None, str(e)
+
+
+def _version(path, name: str) -> str:
+    if not path or not Path(path).is_file():
+        return ""
+    args = {"yt-dlp": ["--ignore-config", "--version"], "deno": ["--version"]}.get(name, ["-version"])
+    for timeout in ((15, 30) if name == "yt-dlp" else (8, 15)):
+        code, out = _run([str(path), *args], timeout=timeout)
+        if code is not None:
+            break
+    else:
+        raise TimeoutError(f"Could not check {name}")
+    if code:
+        return ""
+    for line in out.splitlines():
+        if name in ("ffmpeg", "ffprobe") and not line.startswith(name + " version "):
+            continue
+        if name == "deno" and not line.startswith("deno "):
+            continue
+        if version := short_version(line):
+            return version
+    return ""
+
+
+def _pair_version(folder: Path) -> str:
+    version = _version(folder / _exe("ffmpeg"), "ffmpeg")
+    return version if version and version == _version(folder / _exe("ffprobe"), "ffprobe") else ""
 
 
 class Tools:
     def __init__(self):
         self.bin = Path(os.environ.get("KUTU_BIN") or data_dir() / "bin")  # KUTU_BIN: tests reuse installed helpers
+        self.bad = set()
+        self.unconfirmed = set()
+        self.deferred = False
+        self.pair = None
+        self.activation_failed = False
         self.bin.mkdir(parents=True, exist_ok=True)
         self.refresh()
 
@@ -136,15 +173,46 @@ class Tools:
                 return str(p)
         return None if self.can_install() else shutil.which(name)
 
+    @property
+    def store(self):
+        return FFmpegStore(self.bin, (_exe("ffmpeg"), _exe("ffprobe")), _pair_version)
+
     def refresh(self):
-        self.ytdlp = self._find("yt-dlp")
-        self.ffmpeg = self._find("ffmpeg")
-        self.ffprobe = self._find("ffprobe")
-        self.deno = self._find("deno")
+        self.ytdlp = None if "yt-dlp" in self.bad else self._find("yt-dlp")
+        folder = self.pair or self.store.active()
+        if "ffmpeg" in self.bad:
+            self.ffmpeg = self.ffprobe = None
+        elif folder != self.bin:
+            self.ffmpeg, self.ffprobe = (str(folder / name) if (folder / name).is_file() else None
+                                         for name in self.store.names)
+        else:
+            self.ffmpeg = self._find("ffmpeg")
+            self.ffprobe = self._find("ffprobe")
+        self.deno = None if "deno" in self.bad else self._find("deno")
         self.node = None if (self.deno or self.can_install()) else shutil.which("node")
 
     def managed(self, path: Optional[str]) -> bool:
-        return bool(path) and Path(path).parent == self.bin
+        return bool(path) and Path(path).parent in (self.bin, self.pair, self.store.active())
+
+    def startup(self):
+        """Run once on a background thread, before any job or GPU probe uses the helpers."""
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            checks = {name: pool.submit(_version, path, name) for name, path in
+                      (("yt-dlp", self.ytdlp), ("deno", self.deno)) if path}
+            try:
+                self.activation_failed = self.apply_staged() is False and not self.deferred
+            except Exception:
+                self.unconfirmed.add("ffmpeg")
+            for name, check in checks.items():
+                try:
+                    version = check.result()
+                except Exception:
+                    self.unconfirmed.add(name)
+                else:
+                    if not version:
+                        self.bad.add(name)
+        self.refresh()
+        return self
 
     def missing(self) -> list[str]:
         """Required helpers that are missing, all at once (never one round-trip at a time)."""
@@ -177,9 +245,10 @@ class Tools:
             url, members = SOURCES[name]
             on_progress(name, 0)
             if name == "ffmpeg":
-                ver = self._get_ffmpeg(self.bin, lambda p: on_progress(name, p), cancelled)
-                if ver:
-                    (self.bin / "ffmpeg.version").write_text(ver, encoding="utf-8")
+                self._stage_ffmpeg(lambda p: on_progress(name, p), cancelled)
+                if self.apply_staged() is False or "ffmpeg" in self.bad:
+                    raise OSError("FFmpeg")
+                self.activation_failed = False
             else:
                 with _tempdir(self.bin.parent) as tmp:
                     fname = Path(tmp) / url.rsplit("/", 1)[-1]
@@ -189,6 +258,10 @@ class Tools:
                         os.replace(fname, self.bin / _exe(name))
                     else:
                         extract(fname, members, self.bin)
+                if not _version(self.bin / _exe(name), name):
+                    self.bad.add(name)
+                    raise OSError(name)
+                self.bad.discard(name)
             on_progress(name, "done")  # downloaded, checked and in place
         self.refresh()
 
@@ -229,54 +302,69 @@ class Tools:
                 half.unlink()
             except OSError:
                 pass
-        staged = self.bin / "staged"
-        if not staged.is_dir():
-            return
-        version = staged / "ffmpeg.version"  # written last: without it the staging never finished
-        exes = [staged / _exe(n) for n in ("ffmpeg", "ffprobe")]
-        if not (version.is_file() and all(f.is_file() for f in exes)):
-            shutil.rmtree(staged, ignore_errors=True)
-            return
-        try:
-            for f in exes:
-                os.replace(f, self.bin / f.name)
-        except OSError:
-            return  # one of them is in use: keep what's left staged and finish next time
-        os.replace(version, self.bin / version.name)
-        shutil.rmtree(staged, ignore_errors=True)
+        store = self.store
+        self.pair, ok = store.recover()
+        self.deferred = store.deferred
+        if not self.pair and not self.can_install() and self.ffmpeg and self.ffprobe and not self.managed(self.ffmpeg):
+            # System helpers on Linux are not managed by Kutu.
+            return ok
+        if self.pair:
+            self.bad.discard("ffmpeg")
+        else:
+            self.bad.add("ffmpeg")
+        self.refresh()
+        return ok
+
+    def _stage_ffmpeg(self, progress, cancelled=lambda: False, version=None):
+        store = self.store
+        if store.stage.exists():
+            shutil.rmtree(store.stage)
+        store.stage.mkdir()
+        actual = self._get_ffmpeg(store.stage, progress, cancelled, version=version)
+        store.seal(actual)
+
+    def _update_ffmpeg(self, on_msg):
+        latest = ffmpeg_latest()
+        if not latest:
+            raise OSError("Could not check FFmpeg version")
+        store = self.store
+        if latest not in (store.version(self.pair or store.active()), store.version(store.stage)):
+            on_msg("upd_ffmpeg", latest)
+            self._stage_ffmpeg(lambda p: None, version=latest)
+            on_msg("upd_ffmpeg_staged", latest)
 
     # ------------------------------------------------------------------ updating
     def update(self, full: bool, on_msg: Callable[[str, str], None], on_ready: Callable[[], None] = lambda: None):
         """yt-dlp every check (sites break often), Deno when full=True (daily). Then on_ready(): downloads
         can start. A new FFmpeg (full=True) is fetched after that, into bin/staged, swapped in at the next
         start: it's 100 MB and nothing needs to wait for it. on_msg(key, detail)."""
+        failures = ["FFmpeg"] if self.activation_failed else []
+        self.activation_failed = False  # report an invalid stage once, let a later check download it again
         if self.ytdlp:
             on_msg("upd_ytdlp", "")
             code, out = _run([self.ytdlp, "--ignore-config", "-U"], timeout=180)
-            if "Updated yt-dlp to" in out:
-                ver = out.split("Updated yt-dlp to", 1)[1].strip().split()[0]
-                on_msg("upd_ytdlp_done", ver)
+            if code != 0:
+                failures.append("yt-dlp")
+            else:
+                self.unconfirmed.discard("yt-dlp")
+                if "Updated yt-dlp to" in out:
+                    on_msg("upd_ytdlp_done", short_version(out.split("Updated yt-dlp to", 1)[1].strip()))
         if full and self.managed(self.deno):
             code, out = _run([self.deno, "upgrade"], timeout=180)
-            if "Upgraded" in out:
-                on_msg("upd_deno_done", "")
+            if code != 0:
+                failures.append("Deno")
+            else:
+                self.unconfirmed.discard("deno")
+                if "Upgraded" in out:
+                    on_msg("upd_deno_done", "")
         on_ready()
-        if not full:
-            return
-        if self.managed(self.ffmpeg) and IS_WIN:
-            latest = ffmpeg_latest() or ""
-            vf = self.bin / "ffmpeg.version"
-            sv = self.bin / "staged" / "ffmpeg.version"
-            current = vf.read_text(encoding="utf-8").strip() if vf.exists() else ""
-            waiting = sv.read_text(encoding="utf-8").strip() if sv.exists() else ""
-            if latest and latest not in (current, waiting):
-                on_msg("upd_ffmpeg", latest)
-                staged = self.bin / "staged"
-                shutil.rmtree(staged, ignore_errors=True)  # an older, never-applied staging
-                staged.mkdir(exist_ok=True)
-                self._get_ffmpeg(staged, lambda p: None, version=latest)
-                (staged / "ffmpeg.version").write_text(latest, encoding="utf-8")
-                on_msg("upd_ffmpeg_staged", latest)
+        if (full and self.managed(self.ffmpeg) and IS_WIN and not self.deferred
+                and "FFmpeg" not in failures and "ffmpeg" not in self.unconfirmed):
+            try:
+                self._update_ffmpeg(on_msg)
+            except Exception:
+                failures.append("FFmpeg")
+        return failures
 
 
 def short_version(output: str) -> str:

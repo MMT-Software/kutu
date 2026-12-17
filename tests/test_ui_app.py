@@ -353,3 +353,254 @@ def test_long_download_folders_are_shortened_in_the_footer():
         r"~\…\Belgeler\Videolar\Kutu indirmeleri"
     assert short(r"\\server\share\a very long folder name that goes on\Kutu") == r"\\server\…\Kutu"
     assert len(short(home + "\\" + "x" * 80 + r"\Kutu")) <= 40 + len("Kutu")
+
+
+def _entry(kind="video"):
+    return dict(title="Test", source="test", kind=kind, speed=1.0, quality="", format="mp4")
+
+
+def test_history_recovery_and_failed_deletion(tmp_path, monkeypatch):
+    from kutu_app import history
+    h = history.History(tmp_path)
+    e = h.add(**_entry(), status="ok")
+    h.thumb_path(e["id"]).write_bytes(b"pic")
+    h.file.write_text('[null, {}, ' + h.file.read_text()[1:])
+    h = history.History(tmp_path)
+    assert h.entries == [e] and h.file.with_suffix(".damaged.json").exists()
+
+    def locked(*args):
+        raise PermissionError
+
+    monkeypatch.setattr(history.os, "replace", locked)
+    assert not h.clear() and not h.remove(e["id"])
+    assert h.entries == history.History(tmp_path).entries == [e]
+    assert h.thumb_path(e["id"]).exists()
+
+
+def test_held_queue_clear_and_update(window, monkeypatch):
+    w = window
+    w.updating = True
+    w._set_busy(False)
+    w.run_job(w.dl_status, lambda r: [], _entry(), None)
+    assert not w.clear_btn.isEnabled()
+    w.clear_history()
+    assert w.history.entries[0]["id"] == w.queue[0]["id"]
+    resumed = []
+    w.upd_state = "waiting"
+    monkeypatch.setattr(w, "update_app", lambda: resumed.append(True))
+    w.unqueue(w.history.entries[0])
+    assert resumed and not w.queue and w.clear_btn.isEnabled()
+
+
+def test_background_result_and_recent_clock(window, pump, monkeypatch, tmp_path):
+    w = window
+    shown = []
+    monkeypatch.setattr(w, "show_file", shown.append)
+    a, b = tmp_path / "a.mp4", tmp_path / "b.mp4"
+    a.touch()
+    b.touch()
+    w.go(ui.PAGE_DOWNLOAD)
+    sig = w._dl_sig()
+    w.outdir = str(tmp_path / "elsewhere")
+    assert w._dl_sig() != sig
+    w.go(ui.PAGE_CONVERT)
+    w.run_job(w.dl_status, lambda r: [a], _entry(), None, sig)
+    w.history.entries[0]["time"] -= 960
+    w.run_job(w.cv_status, lambda r: [b], _entry("convert"), None)
+    assert pump(5, lambda: not w.job and not w.queue)
+    w.go(ui.PAGE_DOWNLOAD)
+    pump()
+    assert w.dl_status.show_btn.isVisible() and w._done_recently(sig)
+    assert not w.sessions[ui.PAGE_DOWNLOAD]["box"].isHidden()
+    w.dl_status.show_btn.click()
+    assert shown == [[str(a)]]
+
+
+def test_thumbnail_write_is_optional(window, pump, monkeypatch):
+    w = window
+    monkeypatch.setattr(ui, "jpeg_thumb", lambda data: b"pic")
+
+    def locked(*args):
+        raise PermissionError
+
+    monkeypatch.setattr(Path, "write_bytes", locked)
+    w.run_job(w.cv_status, lambda r: ["out.jpg"], _entry("convert"), b"pic")
+    assert pump(5, lambda: not w.job)
+    assert w.history.entries[0]["status"] == "ok"
+
+
+def test_failed_helper_updates(window, pump, monkeypatch):
+    from kutu_app import tools
+    w = window
+    monkeypatch.setattr(w.tools, "apply_staged", lambda: None)
+    monkeypatch.setattr(w.tools, "missing_optional", lambda: [])
+    monkeypatch.setattr(w.tools, "deno", str(w.tools.bin / "deno.exe"))
+    monkeypatch.setattr(w.tools, "_update_ffmpeg", lambda msg: None)
+    monkeypatch.setattr(tools, "_run", lambda *a, **kw: (1, "offline"))
+    w.check_updates(force_full=True)
+    assert pump(5, lambda: not w.bg_updating)
+    assert w.upd_text[0] == "upd_failed" and not w.updating
+    assert not w.settings.value("last_full_update")
+
+
+def test_details_hide_links():
+    assert ui._redact_urls('failed "https://example.com/v?token=secret" (403)') == 'failed "example.com" (403)'
+
+
+def test_history_limit_preserves_live_jobs(tmp_path, monkeypatch):
+    from kutu_app import history
+    monkeypatch.setattr(history, "MAX_ENTRIES", 1)
+    h = history.History(tmp_path)
+    first = h.add(**_entry())
+    second = h.add(**_entry(), status="queued")
+    assert h.entries == [second, first]
+    h.update(first["id"], status="ok")
+    assert h.entries == [second]
+
+
+def test_history_warning_is_a_toast(window, monkeypatch):
+    w = window
+    entry = w.history.add(**_entry(), status="ok")
+    monkeypatch.setattr(w.history, "remove", lambda eid: False)
+    monkeypatch.setattr(ui.QMessageBox, "warning", lambda *a: pytest.fail("unexpected popup"))
+    w.forget_entry(entry)
+    assert w.toasts.visible()
+
+
+def test_diagnostic_domains_only():
+    assert ui._redact_urls("https://www.youtube.com/watch?v=redacted") == "youtube.com"
+    assert ui._redact_urls("https://user:pass@example.com:80/private#token") == "example.com"
+    assert ui._redact_urls("https://[invalid") == "[URL]"
+
+
+def test_event_times(window, monkeypatch):
+    from kutu_app import widgets
+    w = window
+    now = time.time()
+    e = w.history.add(**_entry(), status="queued", time=now-7200)
+    w.history.update(e["id"], status="running", time=now-3600)
+    w.history.update(e["id"], status="ok", time=now-120)
+    assert widgets._event_time(e, w.t) == "Finished 2 min ago"
+    assert e["queued_at"] == now-7200
+    w._refresh_session(ui.PAGE_DOWNLOAD)
+    assert not w.sessions[ui.PAGE_DOWNLOAD]["box"].isHidden()
+
+
+def test_offline_repair_does_not_lock_image_conversion(qapp, pump, monkeypatch, tmp_path, kutu_home):
+    monkeypatch.setenv("KUTU_BIN", str(tmp_path / "broken"))
+    monkeypatch.setattr(ui.Tools, "can_install", staticmethod(lambda: True))
+    monkeypatch.setattr(ui.KutuWindow, "check_app_update", lambda self: None)
+    monkeypatch.setattr(ui.KutuWindow, "check_updates", lambda self: pytest.fail("repair first"))
+    w = ui.KutuWindow()
+    w.show()
+    try:
+        assert pump(5, lambda: not w.starting)
+        assert w.stack.currentIndex() == ui.PAGE_SETUP
+        assert w.back_btn.isVisible()
+        w.back_btn.click()
+        w.open_convert()
+        assert w.stack.currentIndex() == ui.PAGE_CONVERT
+        w.open_download("video")
+        assert w.stack.currentIndex() == ui.PAGE_SETUP
+    finally:
+        pump(5, lambda: not w._tasks)
+        w.hide()
+        w.deleteLater()
+        pump()
+
+
+@pytest.fixture
+def starting_window(qapp, pump, tmp_path, monkeypatch):
+    import threading
+    gate = threading.Event()
+    updates = []
+    monkeypatch.setattr(ui.Tools, "startup", lambda self: gate.wait(10) and self)
+    monkeypatch.setattr(ui.KutuWindow, "check_app_update", lambda self: None)
+    monkeypatch.setattr(ui.KutuWindow, "check_updates", lambda self: updates.append(True))
+    monkeypatch.setattr(ui.KutuWindow, "_detect_gpu", lambda self: self._on_gpu_detected(None))
+    w = ui.KutuWindow()
+    w.outdir = str(tmp_path / "out")
+    w.show()
+    w.activateWindow()
+    pump()
+    try:
+        assert w.starting
+        yield w, gate, updates
+    finally:
+        gate.set()
+        w.fetch_timer.stop()
+        w._kill_info()
+        pump(10, lambda: not w.job and not w._tasks)
+        w.hide()
+        w.deleteLater()
+        pump()
+
+
+def test_paste_enter_during_startup(starting_window, monkeypatch, pump, server):
+    from types import SimpleNamespace
+    w, gate, updates = starting_window
+    link = f"{server}/clip_b.mp4"
+    monkeypatch.setattr(ui.QApplication, "clipboard", staticmethod(lambda: SimpleNamespace(text=lambda: link)))
+    QTest.keyClick(w, Qt.Key_V, Qt.ControlModifier)
+    pump()
+    assert w.url.text() == link
+    QTest.keyClick(w.url, Qt.Key_Return)
+    assert w._start_when_ready == link and not w.job and not w.info
+    gate.set()
+    assert pump(30, lambda: w.history.entries and w.history.entries[0]["status"] == "ok")
+    assert len(w.history.entries) == 1 and updates == [True]
+
+
+def test_video_drop_during_startup(starting_window, pump, media):
+    from PySide6.QtCore import QMimeData, QUrl, QPointF
+    from PySide6.QtGui import QDropEvent
+    w, gate, _ = starting_window
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(media / "clip_b.mp4"))])
+    event = QDropEvent(QPointF(10, 10), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+    w.dropEvent(event)
+    assert w.stack.currentIndex() == ui.PAGE_CONVERT
+    assert len(w.files) == 1 and w.files[0]["dur"] is None
+    gate.set()
+    assert pump(10, lambda: w.files[0]["dur"])
+    assert w.stack.currentIndex() == ui.PAGE_CONVERT and len(w.files) == 1
+
+
+def test_closing_during_startup(starting_window, monkeypatch, pump):
+    import threading
+    w, gate, updates = starting_window
+    quit_calls = []
+    monkeypatch.setattr(ui.QApplication, "quit", staticmethod(lambda: quit_calls.append(True)))
+    monkeypatch.setattr(ui.os, "_exit", lambda code: pytest.fail("startup did not finish"))
+    threading.Timer(.1, gate.set).start()
+    w.close()
+    pump()
+    assert quit_calls == [True] and not updates and not w.isVisible()
+
+
+def test_checker_exception_does_not_force_reinstall(window, monkeypatch):
+    w = window
+    monkeypatch.setattr(ui, "log_error", lambda *args: None)
+    w.starting = True
+    w._startup_error(RuntimeError("internal checker error"))
+    assert not w.starting and not w.tools.bad
+    assert w.stack.currentIndex() == ui.PAGE_HOME and w.upd_text[0] == "upd_failed"
+
+
+def test_history_clock_refreshes_cached_row(window, monkeypatch):
+    import datetime as dt
+    from kutu_app import widgets
+    w = window
+    now = dt.datetime.combine(dt.date.today(), dt.time(14, 5)).timestamp()
+    from types import SimpleNamespace
+    monkeypatch.setattr(widgets, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(w, "_list_key", lambda: (w.history.version, now // 60))
+    e = w.history.add(**_entry(), status="ok", time=now)
+    w._refresh_history()
+    first = w.hlist.rows[0]
+    now += 120
+    w._refresh_history()
+    assert first is not w.hlist.rows[0]
+    assert widgets._event_time(e, w.t) == "Finished 2 min ago"
+    now += 3600
+    assert widgets._event_time(e, w.t) == "Finished today at 14:05"

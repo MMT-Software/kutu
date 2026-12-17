@@ -12,7 +12,9 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
 
 - Repo: github.com/MMT-Software/kutu (moved from MMT-ElectriX/kutu on Dec 6, 2026; GitHub redirects the old name)
 - Website: mmt-software.github.io/kutu (English) and /kutu/tr/ (Turkish), served from `docs/`
-- Latest release: 2.0.3 (Dec 15, 2026: the size shown is the size you get (preview and download pick the same stream, YouTube's Premium stream included), one forward-only progress bar, clipboard only suggests media links and respects dismissals, section links toggle with status lines, confetti, wrapping warning toasts). 2.0.2 (Dec 15: the mouse wheel no longer changes closed menus, a single video with
+- Latest release: 2.1.0 (Dec 17, 2026: a reliability release, made by ChatGPT from its own code review and checked by
+  Claude over three rounds: helpers checked at every start, FFmpeg in its own version folders, honest update
+  failures, dubs on videos with built-in audio, history times by event, many smaller fixes). 2.0.3 (Dec 15, 2026: the size shown is the size you get (preview and download pick the same stream, YouTube's Premium stream included), one forward-only progress bar, clipboard only suggests media links and respects dismissals, section links toggle with status lines, confetti, wrapping warning toasts). 2.0.2 (Dec 15: the mouse wheel no longer changes closed menus, a single video with
   unknown sizes only offers "Best available" (playlists say "Up to 1080p"), the preview card closes at once,
   a late preview can't bring it back). 2.0.1 (Dec 15: fixes from an outside review: same-title playlist videos, outside
   yt-dlp settings ignored, MJPEG videos, video and SRT share a free name, stricter times, single-instance lock).
@@ -24,6 +26,8 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
   He decides what Kutu should and shouldn't be, tests every version on his PC and in Windows Sandbox,
   and commits with GitHub Desktop. Explain things in plain words, not jargon.
 - **Claude** writes the code, the tests and most of the texts.
+- **ChatGPT** reviews Kutu's code independently, and wrote most of 2.1.0. He passes work between the two;
+  each reviews the other's changes. Keep reviews concrete: confirmed bugs (reproduced) apart from risks.
 - He values the shortest path for the user, clear labels, honesty, and no popups. Ask before big or
   hard-to-undo changes; small fixes can just be done and explained.
 
@@ -46,6 +50,14 @@ It's aimed at content creators: grab a clip, get it editor-ready, make it fit wh
   sends as VP9/AV1 is converted at the same resolution, never quietly dropped to 1080p.
 - Helpers (yt-dlp, FFmpeg, Deno) are downloaded on first start from official sources and checked
   against published checksums. Never skip or weaken that check.
+- FFmpeg and FFprobe live together in `bin/ffmpeg-versions/build-<n>/` (`ffmpeg_store.py`). `active.json`
+  points at the build in use; each build has `ready.json` with its version and file checksums. Updates are
+  staged in `bin/staged` and only switched in at startup (`Tools.startup()`, on a background thread), so a
+  running job never has FFmpeg replaced under it. An old install with `bin/ffmpeg.exe` keeps working until
+  its next FFmpeg update. Power loss at any step must leave a working FFmpeg (tests in `test_tools.py`).
+- `Tools.startup()` also asks each helper for its version. A helper is broken (send to setup), fine, or
+  unconfirmed (too slow or the check itself failed: keep using it). Never mark a helper broken because
+  a check couldn't run. Each helper updates on its own; one failing never blocks another.
 - Network calls go through `tools.urlopen` (retries, truststore certificates with certifi fallback).
 - Child processes: `winenv.install()` cleans the DLL search path, PATH and QT_PLUGIN_PATH for every
   `Popen` and every `openUrl`. Without it, PyInstaller's settings leak into child processes and Edge

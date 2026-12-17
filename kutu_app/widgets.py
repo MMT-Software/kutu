@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -1784,7 +1785,7 @@ class HistoryRow(QFrame):
         bits += [b for b in (q, ("✂ " + e["cut"] if e.get("cut") else ""),
                              (f"≤ {e['fit']:g} MB" if e.get("fit") else ""),
                              (f"{e['speed']:g}×" if e.get("speed", 1) != 1 else ""), fmt) if b]
-        bits.append(_when(e.get("time", 0), t))
+        bits.append(_event_time(e, t))
         meta.setText("  ·  ".join(bits))
         texts.addWidget(meta)
         if e.get("orig_title"):  # saved under a custom name: where it came from gets its own line
@@ -1914,6 +1915,16 @@ class HistoryRow(QFrame):
             self.menu_requested.emit(self, ev.globalPos())
 
 
+def _event_time(e: dict, t: Tr) -> str:
+    ts = e.get("time", 0)
+    status = e.get("status")
+    if status not in ("running", "queued", "ok", "failed", "cancelled") or e.get("error") == "err_interrupted":
+        return _when(ts, t)
+    minutes = max(0, int((time.time() - ts) / 60))
+    when = _when(ts, t) if minutes >= 60 else t("event_minutes", n=minutes) if minutes else t("event_now")
+    return t("event_" + status, when=when)
+
+
 def _when(ts: float, t: Tr) -> str:
     d = dt.datetime.fromtimestamp(ts or 0)
     today = dt.date.today()
@@ -1923,6 +1934,10 @@ def _when(ts: float, t: Tr) -> str:
         day = t("yesterday")
     else:
         day = d.strftime("%d.%m.%Y")
+    if t.lang == "en":
+        if d.date() in (today, today - dt.timedelta(days=1)):
+            return f"{day.lower()} at {d:%H:%M}"
+        return f"on {day} at {d:%H:%M}"
     return f"{day} {d:%H:%M}"
 
 
@@ -1962,7 +1977,7 @@ class HistoryList(QScrollArea):
         new_cache, rows = {}, []
         for e in entries[:limit]:
             thumb = thumb_for(e["id"])
-            sig = (repr(sorted(e.items())), t.lang, _when(e.get("time", 0), t), thumb.exists())
+            sig = (repr(sorted(e.items())), t.lang, _event_time(e, t), thumb.exists())
             old = cache.get(e["id"])
             row = old[1] if old and old[0] == sig else None
             if row is None:

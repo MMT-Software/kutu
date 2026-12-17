@@ -182,3 +182,40 @@ def test_greeting_after_update(window, pump):
     note = w.toasts.visible()[0]
     assert note.btn.icon().isNull(), "'What's new' opens the release notes: no folder icon"
     assert note._seconds >= 20, "a once-per-update note stays long enough to read and click"
+
+
+@pytest.mark.skipif(not updater.IS_WIN, reason="Windows Authenticode")
+def test_signature_literal_path(tmp_path):
+    import os
+    import shutil
+    src = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    dest = tmp_path / "Kutu's [test] & copy.exe"
+    shutil.copyfile(src, dest)
+    status, subject = updater.signature(str(dest))
+    assert status == "Valid" and subject
+
+
+@pytest.mark.parametrize("mine", [("", ""), ("Valid", ""), ("Valid", "Kutu")])
+def test_unverified_or_wrong_publisher_is_rejected(fake_release, monkeypatch, mine):
+    import hashlib
+    rel, payload, state = fake_release
+    state["sums"] = f"{hashlib.sha256(payload).hexdigest()}  {rel.installer_name}"
+    monkeypatch.setattr(updater.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(updater, "signature", lambda p: mine if p == updater.sys.executable else ("Valid", "Other"))
+    with pytest.raises(ChecksumError):
+        updater.download_installer(rel, lambda p: None)
+
+
+@pytest.mark.skipif(not updater.IS_WIN, reason="Windows PowerShell")
+def test_constrained_signature_and_unicode_publisher(monkeypatch):
+    import os
+    native = updater.subprocess.run
+    prefix = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; "
+
+    def constrained(cmd, **kw):
+        script = cmd[-1].replace("[string]$s.SignerCertificate.Subject", "('Kutu ' + [char]287 + [char]305)")
+        return native(cmd[:-1] + [prefix + script], **kw)
+
+    monkeypatch.setattr(updater.subprocess, "run", constrained)
+    src = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    assert updater.signature(str(src)) == ("Valid", "Kutu ğı")

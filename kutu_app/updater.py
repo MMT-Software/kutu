@@ -11,6 +11,7 @@ Checks before anything runs:
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -84,13 +85,21 @@ def signature(path: str) -> tuple[str, str]:
     """(status, signer subject) from Windows' own Authenticode check; ("", "") where that's unavailable."""
     if not IS_WIN:
         return "", ""
-    script = ("$s = Get-AuthenticodeSignature -LiteralPath $args[0]; "
-              "Write-Output $s.Status; Write-Output $s.SignerCertificate.Subject")
+    # Keep the filename entirely outside PowerShell's command parser.
+    script = ("$ErrorActionPreference = 'Stop'; "
+              "$s = Get-AuthenticodeSignature -LiteralPath $env:KUTU_SIGNATURE_PATH; "
+              # Numeric UTF-16 units survive legacy console encodings and constrained language mode.
+              "$units = [int[]][char[]][string]$s.SignerCertificate.Subject; "
+              "@($s.Status.ToString(), ($units -join ',')) | ConvertTo-Json -Compress")
     try:
-        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script, path],
-                             capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW).stdout
-        lines = [l.strip() for l in out.splitlines()] + ["", ""]
-        return lines[0], lines[1]
+        ps = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        out = subprocess.run([str(ps), "-NoProfile", "-NonInteractive", "-Command", script],
+                             env=dict(os.environ, KUTU_SIGNATURE_PATH=path,
+                                      PSModulePath=str(ps.parent / "Modules")), check=True,
+                             capture_output=True, timeout=30, creationflags=NO_WINDOW).stdout
+        status, units = json.loads(out)
+        raw = b"".join(int(n).to_bytes(2, "little") for n in units.split(",") if n)
+        return status, raw.decode("utf-16-le")
     except Exception:
         return "", ""
 
@@ -107,7 +116,9 @@ def download_installer(rel: Release, on_pct: Callable[[Optional[float]], None],
         verify(dest, rel.checksum_url)
         if getattr(sys, "frozen", False):
             mine = signature(sys.executable)
-            if mine[0] == "Valid":  # a signed Kutu only accepts an installer from the same publisher
+            if mine[0] != "NotSigned":  # only a confirmed unsigned build can use checksum alone
+                if mine[0] != "Valid" or not mine[1]:
+                    raise ChecksumError("Could not verify the running Kutu publisher")
                 theirs = signature(str(dest))
                 if theirs != mine:
                     raise ChecksumError(f"{dest.name} isn't signed by Kutu's publisher; nothing was installed")
